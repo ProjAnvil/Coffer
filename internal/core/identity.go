@@ -79,7 +79,8 @@ func LoadRecipients() ([]age.Recipient, error) {
 		return nil, fmt.Errorf("open recipient: %w (run 'coffer init' first)", err)
 	}
 	defer f.Close()
-	rs, err := age.ParseRecipients(f)
+	// Reject legacy X25519-only recipients. Coffer writes PQ hybrid keys only.
+	rs, err := age.ParsePostQuantumRecipients(f)
 	if err != nil {
 		return nil, fmt.Errorf("parse recipient: %w", err)
 	}

@@ -21,6 +21,16 @@ func initCmd() *cobra.Command {
 			if repo == "" {
 				repo = os.Getenv("COFFER_REPO")
 			}
+			if repo == "" {
+				var err error
+				repo, err = readLine("vault repo (owner/repo)")
+				if err != nil {
+					return fmt.Errorf("vault repo is required: %w", err)
+				}
+			}
+			if err := core.ValidateRepo(repo); err != nil {
+				return err
+			}
 			recipient, err := core.Init(repo, branch)
 			if err != nil {
 				return err
@@ -167,9 +177,47 @@ func runSet(profile, field string) error {
 	return core.Set(client, tpl, profile, field, value)
 }
 
+func verifyCmd() *cobra.Command {
+	var configPath string
+	cmd := &cobra.Command{
+		Use:   "verify",
+		Short: "fetch and decrypt a profile in memory; print field names and versions only",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			p, err := core.ReadProjectConfig(configPath)
+			if err != nil {
+				return err
+			}
+			cfg, err := core.LoadConfig()
+			if err != nil {
+				return err
+			}
+			ids, err := core.LoadIdentities()
+			if err != nil {
+				return err
+			}
+			res, err := core.Load(core.NewGitHubFetcher(cfg, p.Commit), ids, p, nil)
+			if err != nil {
+				return err
+			}
+			summary, err := res.FieldSummary()
+			if err != nil {
+				return err
+			}
+			fmt.Println(string(summary))
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&configPath, "config", "coffer.yaml", "project config path")
+	return cmd
+}
+
+// lineReader is shared across prompts. A new bufio.Reader per call would
+// read ahead and drop the remaining lines from the same stdin stream.
+var lineReader = bufio.NewReader(os.Stdin)
+
 func readLine(prompt string) (string, error) {
 	fmt.Printf("%s: ", prompt)
-	s, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	s, err := lineReader.ReadString('\n')
 	if err != nil {
 		return "", err
 	}

@@ -30,7 +30,7 @@ func newRootCmd() *cobra.Command {
 		},
 	}
 	root.PersistentFlags().BoolVar(&forceNoTUI, "no-tui", false, "force line-mode CLI")
-	root.AddCommand(initCmd(), addCmd(), setCmd())
+	root.AddCommand(initCmd(), addCmd(), setCmd(), verifyCmd())
 	return root
 }
 

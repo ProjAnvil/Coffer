@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 )
@@ -17,11 +18,13 @@ var ErrNotFound = errors.New("remote file not found")
 
 // Client talks to the GitHub Contents API.
 type Client struct {
-	Token  string
-	Owner  string
-	Repo   string
-	Branch string
-	HTTP   *http.Client
+	Token   string
+	Owner   string
+	Repo    string
+	Branch  string
+	HTTP    *http.Client
+	BaseURL string // overrides https://api.github.com; used by tests
+	RawBase string // overrides https://raw.githubusercontent.com; used by tests
 }
 
 // NewClient builds a client from local config.
@@ -31,13 +34,19 @@ func NewClient(c *Config) *Client {
 		Token:  c.Token,
 		Owner:  parts[0],
 		Repo:   parts[1],
-		Branch: c.Branch,
-		HTTP:   &http.Client{Timeout: 30 * time.Second},
+		Branch:  c.Branch,
+		HTTP:    &http.Client{Timeout: 30 * time.Second},
+		BaseURL: os.Getenv("COFFER_API_BASE"), // test-only override
+		RawBase: os.Getenv("COFFER_RAW_BASE"), // test-only override
 	}
 }
 
 func (c *Client) endpoint(path string) string {
-	return "https://api.github.com/repos/" + c.Owner + "/" + c.Repo + "/contents/" + path
+	base := c.BaseURL
+	if base == "" {
+		base = "https://api.github.com"
+	}
+	return base + "/repos/" + c.Owner + "/" + c.Repo + "/contents/" + path
 }
 
 func (c *Client) do(req *http.Request, out any) error {
@@ -127,5 +136,9 @@ func (c *Client) Put(path, message, sha string, content []byte) error {
 
 // RawURL returns the CDN URL for a pinned commit. SDKs use it to avoid rate limits.
 func (c *Client) RawURL(commit, path string) string {
-	return "https://raw.githubusercontent.com/" + c.Owner + "/" + c.Repo + "/" + commit + "/" + path
+	base := c.RawBase
+	if base == "" {
+		base = "https://raw.githubusercontent.com"
+	}
+	return base + "/" + c.Owner + "/" + c.Repo + "/" + commit + "/" + path
 }

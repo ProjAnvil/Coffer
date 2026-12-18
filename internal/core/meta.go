@@ -8,11 +8,11 @@ import (
 
 // Meta is the plaintext metadata file for one profile.
 type Meta struct {
-	SchemaVersion int        `json:"schema_version"`
-	Profile       string     `json:"profile"`
-	Template      MetaTpl    `json:"template"`
-	CreatedAt     string     `json:"created_at"`
-	Version       int        `json:"version"`
+	SchemaVersion int     `json:"schema_version"`
+	Profile       string  `json:"profile"`
+	Template      MetaTpl `json:"template"`
+	CreatedAt     string  `json:"created_at"`
+	Version       int     `json:"version"`
 }
 
 // MetaTpl is the template snapshot stored in meta.

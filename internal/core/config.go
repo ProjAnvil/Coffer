@@ -52,6 +52,15 @@ func ConfigPath() (string, error) {
 	return filepath.Join(d, "config.yaml"), nil
 }
 
+// ValidateRepo checks the owner/repo form of a vault address.
+func ValidateRepo(repo string) error {
+	parts := strings.Split(repo, "/")
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" || strings.TrimSpace(repo) != repo {
+		return fmt.Errorf("invalid repo %q: want owner/repo", repo)
+	}
+	return nil
+}
+
 // LoadConfig reads config.yaml and resolves the token from the environment.
 func LoadConfig() (*Config, error) {
 	p, err := ConfigPath()
@@ -66,8 +75,8 @@ func LoadConfig() (*Config, error) {
 	if err := yaml.Unmarshal(b, &c); err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
 	}
-	if len(strings.Split(c.Repo, "/")) != 2 || strings.TrimSpace(c.Repo) != c.Repo {
-		return nil, fmt.Errorf("invalid repo %q: want owner/repo", c.Repo)
+	if err := ValidateRepo(c.Repo); err != nil {
+		return nil, err
 	}
 	if c.Branch == "" {
 		c.Branch = "main"

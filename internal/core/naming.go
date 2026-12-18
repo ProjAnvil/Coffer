@@ -6,7 +6,7 @@ import (
 )
 
 var (
-	profileRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+	profileRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 	fieldRe   = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]*$`)
 )
 

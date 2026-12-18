@@ -4,4 +4,10 @@
 .coffer.yaml.local
 *.test
 *.out
+coverage.html
 .DS_Store
+node_modules/
+target/
+__pycache__/
+.venv/
+*.egg-info/

@@ -83,7 +83,7 @@ ${profile}.model.coffer
 命名规则：
 
 ```
-profile  : ^[a-z0-9][a-z0-9-]{0,62}$
+profile  : ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$
 field    : ^[A-Za-z][A-Za-z0-9-]*$   (来自 template 白名单，不接受任意输入)
 ```
 
