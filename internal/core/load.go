@@ -143,11 +143,7 @@ func NewGitHubFetcher(cfg *Config, commit string) *GitHubFetcher {
 
 // Fetch returns the raw bytes of one file at the pinned commit.
 func (f *GitHubFetcher) Fetch(path string) ([]byte, error) {
-	r, err := f.Get(path, f.Commit)
-	if err != nil {
-		return nil, err
-	}
-	return r.Bytes()
+	return f.GetFileBytes(path, f.Commit)
 }
 
 // ResultJSON is a test/debug helper. It serializes field names and versions

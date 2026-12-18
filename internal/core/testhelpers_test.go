@@ -69,6 +69,22 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(f.status)
 		return
 	}
+	const blobPrefix = "/repos/o/r/git/blobs/"
+	if strings.HasPrefix(r.URL.Path, blobPrefix) && r.Method == http.MethodGet {
+		sha := strings.TrimPrefix(r.URL.Path, blobPrefix)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		for _, b := range f.files {
+			if f.blobSHA(b) == sha {
+				_ = json.NewEncoder(w).Encode(BlobResponse{
+					Content: base64.StdEncoding.EncodeToString(b), Encoding: "base64", Size: len(b),
+				})
+				return
+			}
+		}
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
 	const prefix = "/repos/o/r/contents/"
 	if !strings.HasPrefix(r.URL.Path, prefix) {
 		w.WriteHeader(http.StatusNotFound)

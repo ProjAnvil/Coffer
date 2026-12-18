@@ -31,9 +31,9 @@ type Client struct {
 func NewClient(c *Config) *Client {
 	parts := strings.SplitN(c.Repo, "/", 2)
 	return &Client{
-		Token:  c.Token,
-		Owner:  parts[0],
-		Repo:   parts[1],
+		Token:   c.Token,
+		Owner:   parts[0],
+		Repo:    parts[1],
 		Branch:  c.Branch,
 		HTTP:    &http.Client{Timeout: 30 * time.Second},
 		BaseURL: os.Getenv("COFFER_API_BASE"), // test-only override
@@ -110,6 +110,45 @@ func (f *FileResponse) Bytes() ([]byte, error) {
 		return nil, err
 	}
 	return b, nil
+}
+
+// BlobResponse is the Git Blobs API payload. Unlike the Contents API "content"
+// field, its base64 is binary-safe: GitHub re-encodes Contents API content as
+// UTF-8, which corrupts the binary payload of an age file.
+type BlobResponse struct {
+	Content  string `json:"content"`
+	Encoding string `json:"encoding"`
+	Size     int    `json:"size"`
+}
+
+// GetBlob fetches raw blob bytes by git blob SHA.
+func (c *Client) GetBlob(sha string) ([]byte, error) {
+	base := c.BaseURL
+	if base == "" {
+		base = "https://api.github.com"
+	}
+	u := base + "/repos/" + c.Owner + "/" + c.Repo + "/git/blobs/" + sha
+	req, err := http.NewRequest(http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	var b BlobResponse
+	if err := c.do(req, &b); err != nil {
+		return nil, err
+	}
+	if b.Encoding != "base64" {
+		return nil, fmt.Errorf("unexpected blob encoding %q", b.Encoding)
+	}
+	return base64.StdEncoding.DecodeString(strings.ReplaceAll(b.Content, "\n", ""))
+}
+
+// GetFileBytes fetches a file at ref through the binary-safe Git Blobs API.
+func (c *Client) GetFileBytes(path, ref string) ([]byte, error) {
+	f, err := c.Get(path, ref)
+	if err != nil {
+		return nil, err
+	}
+	return c.GetBlob(f.SHA)
 }
 
 // Put creates or updates one file. sha is required when the file exists.

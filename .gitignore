@@ -8,6 +8,9 @@ coverage.html
 .DS_Store
 node_modules/
 target/
+sdks/typescript/dist/
+sdks/rust/Cargo.lock
+sdks/testdata/bin/
 __pycache__/
 .venv/
 *.egg-info/

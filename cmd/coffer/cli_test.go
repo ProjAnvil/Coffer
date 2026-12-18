@@ -53,6 +53,22 @@ func itoa(n int) string {
 }
 
 func (v *vaultServer) serve(w http.ResponseWriter, r *http.Request) {
+	const blobPrefix = "/repos/o/r/git/blobs/"
+	if strings.HasPrefix(r.URL.Path, blobPrefix) && r.Method == http.MethodGet {
+		sha := strings.TrimPrefix(r.URL.Path, blobPrefix)
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		for _, b := range v.files {
+			if v.sha(b) == sha {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"content": base64.StdEncoding.EncodeToString(b), "encoding": "base64", "size": len(b),
+				})
+				return
+			}
+		}
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
 	const prefix = "/repos/o/r/contents/"
 	if !strings.HasPrefix(r.URL.Path, prefix) {
 		w.WriteHeader(http.StatusNotFound)

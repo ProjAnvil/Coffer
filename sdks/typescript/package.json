@@ -1,0 +1,20 @@
+{
+  "name": "@projanvil/coffer",
+  "version": "0.1.0",
+  "description": "Coffer SDK for Node.js: fetch encrypted secrets and decrypt them in memory",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test dist/index.test.js"
+  },
+  "dependencies": {
+    "age-encryption": "0.3.1"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "@types/node": "22.18.6"
+  }
+}

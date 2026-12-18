@@ -28,7 +28,7 @@ func Set(c *Client, tpl Template, profile, field string, value []byte) error {
 	if err != nil {
 		return err
 	}
-	raw, err := remote.Bytes()
+	raw, err := c.GetBlob(remote.SHA)
 	if err != nil {
 		return err
 	}

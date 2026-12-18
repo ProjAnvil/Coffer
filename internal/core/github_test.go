@@ -113,6 +113,32 @@ func TestFileResponseBytesRejectsBadEncoding(t *testing.T) {
 	}
 }
 
+func TestGetBlobIsBinarySafe(t *testing.T) {
+	f := newFakeGitHub(t)
+	// Invalid UTF-8 payload, like the binary body of an age ciphertext.
+	binary := []byte{0x00, 0xff, 0xfe, 0x80, 0x01, 0xc3, 0x28}
+	f.seed("binary.coffer", binary)
+	sha := f.blobSHA(binary)
+	c := clientFor(f)
+	got, err := c.GetBlob(sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(binary) {
+		t.Fatalf("got %v, want %v", got, binary)
+	}
+	if _, err := c.GetBlob(strings.Repeat("0", 40)); err != ErrNotFound {
+		t.Fatalf("err = %v", err)
+	}
+	fileBytes, err := c.GetFileBytes("binary.coffer", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(fileBytes) != string(binary) {
+		t.Fatal("GetFileBytes corrupted binary content")
+	}
+}
+
 func TestRawURL(t *testing.T) {
 	c := NewClient(&Config{Repo: "ProjAnvil/coffer-vault", Branch: "main"})
 	want := "https://raw.githubusercontent.com/ProjAnvil/coffer-vault/abc123/p.api-key.coffer"

@@ -153,12 +153,13 @@ coffer                                      TUI main menu
 coffer init                                 create Coffer keypair and local config
 coffer add --template llm                   fill a profile, encrypt, upload
 coffer set --profile P --field F             rotate one field value
+coffer verify --config coffer.yaml           decrypt in memory; print field names and versions only
 coffer --no-tui ...                         force line-mode CLI
 ```
 
 模式判定：`--no-tui` 或 `COFFER_NO_TUI=1` 强制行式；stdin/stdout 非 TTY 时自动退化为行式；其余情况进 TUI。`coffer init`、`add --template llm`、`set` 在 TUI 下直接进入对应初始状态，命令行参数只是跳过菜单。两种模式调用同一个 `internal/core`，行为与写入顺序完全一致。
 
-`init` 幂等。已存在 identity 时不覆盖，直接返回成功。
+`init` 幂等。已存在 identity 时不覆盖，直接返回成功。`init` 必须带 vault 地址：`--repo owner/repo`、`$COFFER_REPO`，或行式下提示输入。地址先经 `ValidateRepo` 校验再写 config。
 
 端到端流程：`init` 生成 keypair。`add` 用公钥加密纯文本，上传密文到 GitHub repo。应用启动时 SDK 下载密文，用本机私钥解密，注入内存。
 
@@ -257,9 +258,28 @@ Msg 类型：`checkProfileMsg{exists bool, err error}`、`uploadProgressMsg{done
 
 SDK 默认私钥查找顺序：`$COFFER_IDENTITY`（内容或路径）→ `~/.config/coffer/identity` → OS Keychain / `age-plugin-se` / `age-plugin-yubikey`。用 `age.ParseIdentities` 读多行 identity 文件，支持轮换期新旧私钥并存。
 
-`Load(profile)` 读 `coffer.yaml`，再读 `${profile}.meta`，按 `template.fields` 拉取对应 `.coffer`。用 `raw.githubusercontent.com/{owner}/{repo}/{commitSHA}/{path}` 避开 API 速率限制。每份密文经 `age.Decrypt` 后校验 envelope 的 `profile`、`field`、`version`。值直接写进进程内 config struct 或 `os.Setenv`，不落盘。
+`Load(profile)` 读 `coffer.yaml`，再读 `${profile}.meta`，按 `template.fields` 拉取对应 `.coffer`。每份密文经 `age.Decrypt` 后校验 envelope 的 `profile`、`field`、`version`。值直接写进进程内 config struct 或 `os.Setenv`，不落盘。
 
-语言覆盖受 age 实现限制：Go `filippo.io/age`、Rust `rage`、TypeScript `typage`、Python `pyrage`、Java `Jagged` 可用；C#/.NET、PHP、Ruby 需 exec `age` CLI 或走 `rage-wasm`。SDK 统一实现四步：`loadIdentity`、`fetch`、`age.Decrypt`、envelope 校验。
+**密文读取必须二进制安全。** age 密文含 ChaCha20-Poly1305 二进制负载，不是有效 UTF-8。GitHub Contents API 的 `content` 字段会按 UTF-8 重编码，把二进制负载改写，`sha` 和 `size` 仍显示原值，静默损坏密文。`Accept: application/vnd.github.raw` 走同一条路，同样损坏。写入走 `PUT /contents` 的 base64 是二进制安全的，问题只在读。
+
+正确读法：先用 `GET /repos/{owner}/{repo}/contents/{path}?ref={commitSHA}` 拿 blob `sha`，再用 `GET /repos/{owner}/{repo}/git/blobs/{sha}` 取 base64 原文。Git Blobs API 不做 UTF-8 重编码。两次请求换正确性。public repo 可用 `raw.githubusercontent.com/{owner}/{repo}/{commitSHA}/{path}` 省掉 API 配额；private repo 不行。SDK 统一按「Contents 取 sha → Blobs 取字节」实现，避免按仓库可见性分叉。
+
+`coffer verify` 是这条消费路径的行式入口：它加载 profile、在内存解密、只打印字段名与 version，不打印值。
+
+SDK 放在本项目 `sdks/` 下，每语言一个目录：
+
+```
+sdks/go/          原生 PQ hybrid，filippo.io/age v1.4.0
+sdks/typescript/  原生 PQ hybrid，age-encryption 0.3.1
+sdks/python/      age CLI v1.4.0+ 作为解密助手
+sdks/rust/        age CLI v1.4.0+ 作为解密助手
+```
+
+语言覆盖受 age 实现限制。Coffer 写 `mlkem768x25519` stanza。Go 的 `filippo.io/age` v1.4.0 与 npm `age-encryption` 0.3.1 原生支持。Rust `age` crate 0.13.0 不支持；`pyrage` 1.4.0 支持另一种 `mlkem768p256tag` stanza。因此 Python 与 Rust SDK 走 `age` CLI v1.4.0+ 的 stdin 管道。C#/.NET、PHP、Ruby 尚无成熟实现，同样只能 exec `age` CLI 或走 `rage-wasm`。
+
+CLI 助手是解密依赖，不是安全边界。明文仍进 SDK 进程内存，这是消费端必有的。argv 不传 secret。
+
+四份 SDK 统一实现四步：`loadIdentity`、`fetch`、`age.Decrypt`、envelope 校验。四份都有离线单测与真实 vault 集成测试。运行 `make sdk-test` 与 `make sdk-e2e`。
 
 ## 10. 安全边界与部署前提
 

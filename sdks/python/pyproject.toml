@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "coffer-sdk"
+version = "0.1.0"
+description = "Coffer SDK: fetch encrypted secrets and decrypt them in memory"
+requires-python = ">=3.10"
+dependencies = []
+
+[tool.setuptools]
+packages = ["coffer"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

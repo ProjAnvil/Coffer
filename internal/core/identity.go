@@ -2,8 +2,10 @@ package core
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"filippo.io/age"
 	"gopkg.in/yaml.v3"
@@ -50,20 +52,37 @@ func Init(repo, branch string) (string, error) {
 	return id.Recipient().String(), nil
 }
 
-// LoadIdentities reads the identity file. Multiple lines support key rotation.
+// LoadIdentities reads the identity. COFFER_IDENTITY may hold the identity
+// content or a path. Multiple lines support key rotation.
 func LoadIdentities() ([]age.Identity, error) {
-	p, err := IdentityPath()
-	if err != nil {
-		return nil, err
+	ref := os.Getenv("COFFER_IDENTITY")
+	isContent := strings.Contains(ref, "AGE-SECRET-KEY-") &&
+		(strings.Contains(ref, "\n") || strings.HasPrefix(ref, "AGE-SECRET-KEY-"))
+	var r io.Reader
+	if isContent {
+		r = strings.NewReader(ref)
+	} else {
+		p := ref
+		if p == "" {
+			var err error
+			p, err = IdentityPath()
+			if err != nil {
+				return nil, err
+			}
+		}
+		f, err := os.Open(p)
+		if err != nil {
+			return nil, fmt.Errorf("open identity: %w (run 'coffer init' first)", err)
+		}
+		defer f.Close()
+		r = f
 	}
-	f, err := os.Open(p)
-	if err != nil {
-		return nil, fmt.Errorf("open identity: %w (run 'coffer init' first)", err)
-	}
-	defer f.Close()
-	ids, err := age.ParseIdentities(f)
+	ids, err := age.ParseIdentities(r)
 	if err != nil {
 		return nil, fmt.Errorf("parse identity: %w", err)
+	}
+	if len(ids) == 0 {
+		return nil, fmt.Errorf("no identities")
 	}
 	return ids, nil
 }
