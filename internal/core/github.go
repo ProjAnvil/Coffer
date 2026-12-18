@@ -1,0 +1,131 @@
+package core
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+)
+
+// ErrNotFound means the remote file does not exist.
+var ErrNotFound = errors.New("remote file not found")
+
+// Client talks to the GitHub Contents API.
+type Client struct {
+	Token  string
+	Owner  string
+	Repo   string
+	Branch string
+	HTTP   *http.Client
+}
+
+// NewClient builds a client from local config.
+func NewClient(c *Config) *Client {
+	parts := strings.SplitN(c.Repo, "/", 2)
+	return &Client{
+		Token:  c.Token,
+		Owner:  parts[0],
+		Repo:   parts[1],
+		Branch: c.Branch,
+		HTTP:   &http.Client{Timeout: 30 * time.Second},
+	}
+}
+
+func (c *Client) endpoint(path string) string {
+	return "https://api.github.com/repos/" + c.Owner + "/" + c.Repo + "/contents/" + path
+}
+
+func (c *Client) do(req *http.Request, out any) error {
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Authorization", "Bearer "+c.Token)
+	req.Header.Set("X-GitHub-Api-Version", "2026-03-10")
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		return ErrNotFound
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("GitHub API %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	if out != nil {
+		if err := json.Unmarshal(body, out); err != nil {
+			return fmt.Errorf("parse response: %w", err)
+		}
+	}
+	return nil
+}
+
+// FileResponse is the Contents API payload for one file.
+type FileResponse struct {
+	Content  string `json:"content"`
+	Encoding string `json:"encoding"`
+	SHA      string `json:"sha"`
+}
+
+// Get fetches one file. ref may be a branch or a commit SHA.
+func (c *Client) Get(path, ref string) (*FileResponse, error) {
+	u := c.endpoint(path)
+	if ref != "" {
+		u += "?ref=" + ref
+	}
+	req, err := http.NewRequest(http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	var f FileResponse
+	if err := c.do(req, &f); err != nil {
+		return nil, err
+	}
+	return &f, nil
+}
+
+// Bytes decodes the base64 content.
+func (f *FileResponse) Bytes() ([]byte, error) {
+	if f.Encoding != "base64" {
+		return nil, fmt.Errorf("unexpected encoding %q", f.Encoding)
+	}
+	b, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(f.Content, "\n", ""))
+	if err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+// Put creates or updates one file. sha is required when the file exists.
+func (c *Client) Put(path, message, sha string, content []byte) error {
+	body := map[string]string{
+		"message": message,
+		"content": base64.StdEncoding.EncodeToString(content),
+		"branch":  c.Branch,
+	}
+	if sha != "" {
+		body["sha"] = sha
+	}
+	b, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequest(http.MethodPut, c.endpoint(path), bytes.NewReader(b))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	return c.do(req, nil)
+}
+
+// RawURL returns the CDN URL for a pinned commit. SDKs use it to avoid rate limits.
+func (c *Client) RawURL(commit, path string) string {
+	return "https://raw.githubusercontent.com/" + c.Owner + "/" + c.Repo + "/" + commit + "/" + path
+}

@@ -1,0 +1,7 @@
+/coffer
+/dist/
+.env
+.coffer.yaml.local
+*.test
+*.out
+.DS_Store
