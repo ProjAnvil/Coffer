@@ -3,7 +3,7 @@ name = "coffer-sdk"
 version = "0.1.0"
 edition = "2021"
 description = "Coffer SDK: fetch encrypted secrets and decrypt them in memory"
-license = "MIT OR Apache-2.0"
+license = "MIT"
 
 [dependencies]
 base64 = "0.22"

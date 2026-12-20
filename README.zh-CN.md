@@ -1,0 +1,229 @@
+# Coffer — 密钥存一份 Git 仓库，项目只留引用
+
+[English](README.md) | **简体中文**
+
+[![test](https://github.com/ProjAnvil/Coffer/actions/workflows/test.yml/badge.svg)](https://github.com/ProjAnvil/Coffer/actions/workflows/test.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Go 1.27.4](https://img.shields.io/badge/Go-1.27.4-blue.svg)](go.mod)
+
+Coffer 把 API 密钥以认证密文存在单个 Git 仓库。项目只保留 `coffer.yaml` 引用。应用启动时按固定 commit 拉取密文。本机私钥解密后，值注入内存。
+
+项目里没有 `.env`。git 历史里没有明文。轮换一次密钥，所有项目下次启动取新值。
+
+本文件是 [README.md](README.md) 的简体中文附属版本。英文版为准。两者内容不一致时，以英文版为准。
+
+## 特点
+
+- **一个仓库，多个项目。** profile 是全局名字。多个项目引用 `deepseek-v4` 就共用同一组值。
+- **后量子混合加密。** 公钥层用 age `mlkem768x25519` stanza，对称层用 ChaCha20-Poly1305。vault repo 可以公开。
+- **固定 commit 读取。** `coffer.yaml` 固定 40 位十六进制 commit SHA。轮换需要显式改配置，不会自动跟随。
+- **二进制安全读取。** GitHub Contents API 按 UTF-8 重编码会损坏 age 负载。SDK 先用 Contents 取 blob `sha`，再用 Git Blobs API 取原始字节。
+- **四语言 SDK。** Go、TypeScript、Python、Rust 实现同一份读取契约。不写磁盘。
+- **一个二进制，两种模式。** 终端下进 TUI，否则进行式 CLI。两者调用同一个 `internal/core`。
+
+## 架构
+
+```
+vault repo (single source of truth)
+  ${profile}.meta                 plaintext JSON, template snapshot
+  ${profile}.${field}.coffer     age ciphertext, one per field
+
+local identity
+  ~/.config/coffer/identity      private key, 0600, dir 0700
+  ~/.config/coffer/recipient     public key
+  ~/.config/coffer/config.yaml   repo and branch only
+
+project
+  coffer.yaml                    profile, repo, commit SHA; no values
+```
+
+```
+coffer init -> keypair
+coffer add  -> encrypt fields -> PUT /contents -> write .meta last
+app start   -> read coffer.yaml -> Contents(sha) -> Blobs(bytes) -> age.Decrypt -> validate envelope -> memory
+coffer set  -> rotate one field, version+1, old sha required
+```
+
+加密端是 `cmd/coffer`、`internal/core`、`internal/tui`。消费端是 `sdks/`。完整契约见 [SPEC.md](SPEC.md)。
+
+## 安装
+
+需要 Go 1.27.4 或更高版本。
+
+```bash
+go install github.com/ProjAnvil/coffer/cmd/coffer@v0.1.0
+```
+
+或从源码构建：
+
+```bash
+git clone https://github.com/ProjAnvil/Coffer.git
+cd Coffer
+go build -o coffer ./cmd/coffer
+```
+
+SDK 安装：
+
+| 语言 | 安装 |
+|---|---|
+| Go | `go get github.com/ProjAnvil/coffer/sdks/go@v0.1.0` |
+| TypeScript | `npm install @projanvil/coffer` |
+| Python | `pip install coffer-sdk` |
+| Rust | `cargo add coffer-sdk` |
+
+Python 与 Rust 需要参考实现 `age` CLI v1.4.0+ 作为解密助手。Go 与 TypeScript 原生解密。见 [sdks/README.md](sdks/README.md)。
+
+## 快速开始
+
+`COFFER_TOKEN` 或 `GITHUB_TOKEN` 需要是 fine-grained PAT 或 GitHub App installation token。权限只给该 vault repo 的 `Contents: read/write`。
+
+```bash
+export COFFER_TOKEN=github_pat_...
+coffer init --repo owner/coffer-vault
+coffer add --template llm
+```
+
+`add` 依次提示 profile 和 `llm` 的四个字段：
+
+```
+$ coffer add --template llm
+profile: deepseek-v4
+mode [openai|anthropic]: openai
+baseUrl: https://api.deepseek.com/v1
+api-key: ********
+model: deepseek-v4
+```
+
+在项目里写 `coffer.yaml`，填 vault 的 commit SHA：
+
+```yaml
+profile: deepseek-v4
+repo: owner/coffer-vault
+commit: 9f2c1ab0e5d3c8f7a6b4c2d1e0f9a8b7c6d5e4f3a
+```
+
+校验时不打印任何值：
+
+```bash
+coffer verify --config coffer.yaml
+```
+
+应用里加载：
+
+```go
+import "github.com/ProjAnvil/coffer/sdks/go"
+
+res, err := coffer.Load(coffer.Options{
+    Profile: "deepseek-v4",
+    Repo:    "ProjAnvil/coffer-vault",
+    Commit:  "1dbce2be8a82460cfc48da7784b4039042214bca",
+})
+if err != nil { log.Fatal(err) }
+key, _ := res.Get("api-key")
+```
+
+```ts
+import { load } from "@projanvil/coffer"
+
+const res = await load({
+  profile: "deepseek-v4",
+  repo: "ProjAnvil/coffer-vault",
+  commit: "1dbce2be8a82460cfc48da7784b4039042214bca",
+})
+console.log(res.values["api-key"])
+```
+
+```python
+from coffer import load
+
+res = load(profile="deepseek-v4",
+           repo="ProjAnvil/coffer-vault",
+           commit="1dbce2be8a82460cfc48da7784b4039042214bca")
+print(res.values["api-key"])
+```
+
+```rust
+use coffer_sdk::{load, Options};
+
+let opts = Options {
+    profile: Some("deepseek-v4".into()),
+    repo: Some("ProjAnvil/coffer-vault".into()),
+    commit: Some("1dbce2be8a82460cfc48da7784b4039042214bca".into()),
+    ..Default::default()
+};
+let res = load(&opts)?;
+println!("{}", res.get("api-key").unwrap());
+```
+
+三个选项省略时，读工作目录下的 `coffer.yaml`。私钥来自 `$COFFER_IDENTITY` 或 `~/.config/coffer/identity`。
+
+轮换单个字段：
+
+```bash
+coffer set --profile deepseek-v4 --field api-key
+```
+
+`version` 加 1。固定在旧 commit SHA 的项目要更新 `coffer.yaml` 里的 `commit` 才能取到新值。
+
+## CLI
+
+```
+coffer                                      TUI main menu
+coffer init                                 create Coffer keypair and local config
+coffer add --template llm                   fill a profile, encrypt, upload
+coffer set --profile P --field F             rotate one field value
+coffer verify --config coffer.yaml           decrypt in memory; print field names and versions only
+coffer --no-tui ...                         force line-mode CLI
+```
+
+`--no-tui` 或 `COFFER_NO_TUI=1` 强制行式。stdin/stdout 非 TTY 时自动退化为行式。`--repo owner/repo` 或 `$COFFER_REPO` 提供 vault 地址。CI 用 `COFFER_API_KEY` 传 secret 字段，无需 TTY。
+
+## SDK 对照
+
+| 目录 | 运行环境 | 解密方式 |
+|---|---|---|
+| [sdks/go](sdks/go/README.md) | Go 1.27.4 | 原生 `filippo.io/age` v1.4.0 |
+| [sdks/typescript](sdks/typescript/README.md) | Node.js 20+, Bun, Deno; ESM only | 原生 `age-encryption` 0.3.1 |
+| [sdks/python](sdks/python/README.md) | Python 3.10+, zero dependencies | `age` CLI v1.4.0+ over stdin |
+| [sdks/rust](sdks/rust/README.md) | Rust 2021 edition | `age` CLI v1.4.0+ over stdin |
+
+Coffer 写 `mlkem768x25519` stanza。Rust `age` crate 0.13.0 与 `pyrage` 1.4.0 不支持该 stanza。这两个 SDK 因此调用参考 CLI。助手是解密依赖，不是安全边界。argv 不传 secret。
+
+四份 SDK 校验同一组不变式：40 位十六进制 commit SHA、`llm` v1 模板、字段清单 `mode`、`baseUrl`、`api-key`、`model`、envelope 的 `profile` 与 `field` 匹配路径、`version` >= 1 且不低于可选的 per-field floor。任何错误 fail loud。
+
+## 安全边界
+
+Coffer 挡住源码、`.env`、git 历史、shell history、命令行参数、日志、磁盘缓存。明文只在应用进程内存里。
+
+Coffer 挡不住同机同 OS 用户的其他进程。attach 可读进程内存。把 AI 编码 agent 放独立 OS 用户或容器。不共享 PID namespace、env、挂载卷。私钥目录只对 coffer 用户可读。私钥能解所有 profile，是单点。
+
+age 认证密文，但不认证上传者。能 push 的人可替换密文或回滚到合法旧 commit。固定 commit SHA，执行单调 `version` 检查，必要时加 Sigstore 或 minisign 签名。public repo 还会泄露 profile 名与 field 名，密文被永久存档。换主密钥后必须轮换里面所有密钥值。
+
+完整分析见 [SPEC.md](SPEC.md) 第 10 节。
+
+## 开发
+
+```bash
+make build        # go build ./...
+make test         # go test -race ./...
+make cover-check  # enforce minimum statement coverage
+make sdk-test     # offline tests for all four SDKs
+make sdk-e2e      # also run real-vault SDK tests
+make e2e          # CLI against a real private vault
+```
+
+端到端配置见 [e2e/README.md](e2e/README.md)。SDK 契约与测试见 [sdks/README.md](sdks/README.md)。
+
+## 文档
+
+- [SPEC.md](SPEC.md) — 设计规格、文件格式、CLI 与 SDK 契约、安全边界、密码学选型依据。
+- [CHANGELOG.md](CHANGELOG.md) — 发布记录。
+- [README.md](README.md) — 本文件的英文主版本。英文版为准。
+
+## 版本规则
+
+本项目遵循 [Semantic Versioning](https://semver.org/spec/v2.0.0.html)。1.0.0 之前属于初始开发阶段，公开 API 可能变化。发布记录遵循 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
+
+## 许可证
+
+[MIT](LICENSE) © 2026 ProjAnvil
