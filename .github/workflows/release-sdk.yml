@@ -124,7 +124,7 @@ jobs:
           TGZ: ${{ steps.pack.outputs.tgz }}
         run: |
           set -euo pipefail
-          args=(--verify-tag --title "$TAG" --notes-file notes.md)
+          args=(--verify-tag --title "$TAG" --notes-file notes.md --latest=false)
           if [ -n "$TGZ" ]; then
             args+=("sdks/typescript/$TGZ")
           fi
