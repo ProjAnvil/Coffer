@@ -10,7 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `coffer list` to list remote vault key files and `coffer search <regex>` to filter them by name.
-- Pagination with `--page`, `--page-size`, and `--all`, with page footers showing range and total.
+- Interactive pager for `list` and `search`: left and right flip pages, typing filters by key file name, Backspace deletes, Esc clears, Ctrl+C quits.
+- Pagination with `--page-size` and `--all`; line-mode output keeps `--page` and page footers.
 - Independent SDK releases: `sdks/go/vX.Y.Z`, `sdks/python/vX.Y.Z`, `sdks/rust/vX.Y.Z`, and `typescript-sdk-vX.Y.Z` tags with a GitHub Release each.
 - GitHub-native install commands for all four SDKs, including a packed `.tgz` release asset for TypeScript.
 - `release-sdk.yml` workflow to validate the manifest version, tag, and publish a single SDK.

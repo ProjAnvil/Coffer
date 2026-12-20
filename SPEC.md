@@ -262,7 +262,9 @@ Msg types: `checkProfileMsg{exists bool, err error}`, `uploadProgressMsg{done, t
 
 Each row shows `PROFILE`, `FIELD`, `KIND`, `SIZE`, and `NAME`. The name parser accepts `${profile}.meta` as kind `meta` and `${profile}.${field}.coffer` as kind `kv`, after profile and field validation. Any other file is kind `other`.
 
-Rows sort by name. Paging uses `--page N` (1-based, default 1), `--page-size N` (default 20), and `--all`. A page size of 0 disables paging. The footer shows the page, the visible range, and the total. Out-of-range pages and invalid regular expressions fail loud.
+Rows sort by name. On a TTY, `list` and `search` open the interactive pager in `internal/tui/pager.go`. Left and right flip pages. Typing filters rows by a case-insensitive substring of `Name`; Backspace deletes the last filter character, Esc and Ctrl+U clear the filter, and Ctrl+C quits. The filter restarts on page 1. A short terminal caps rows per page to the visible height minus the header and footer.
+
+`--page-size N` sets rows per page (default 20), and `--all` disables paging. Off a TTY the commands print plain text; `--page N` (1-based, default 1) selects a page there. Out-of-range pages and invalid regular expressions fail loud.
 
 ## 9. Reader Side Contract
 

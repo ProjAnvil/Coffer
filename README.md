@@ -178,10 +178,12 @@ coffer search <regex>                        search remote vault key files by na
 coffer --no-tui ...                         force line-mode CLI
 ```
 
-`list` and `search` read the vault branch and print `PROFILE`, `FIELD`, `KIND`, `SIZE`, and `NAME`. They need no identity and decrypt nothing. Both support `--page N`, `--page-size N`, and `--all`.
+`list` and `search` read the vault branch and show `PROFILE`, `FIELD`, `KIND`, `SIZE`, and `NAME`. They need no identity and decrypt nothing.
+
+On a terminal they open a pager. Left and right flip pages. Type to filter by key file name; Backspace deletes, Esc clears the filter, Ctrl+C quits. `--page-size N` sets rows per page (default 20), `--all` shows every row on one page. Off a terminal they print plain text, and `--page N` selects a page.
 
 ```bash
-coffer list --page-size 10 --page 2
+coffer list --page-size 10
 coffer search '^deepseek-v4\.'
 ```
 

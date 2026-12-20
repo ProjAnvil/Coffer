@@ -180,10 +180,12 @@ coffer search <regex>                        search remote vault key files by na
 coffer --no-tui ...                         force line-mode CLI
 ```
 
-`list` 与 `search` 读 vault 分支，输出 `PROFILE`、`FIELD`、`KIND`、`SIZE`、`NAME`。不需要私钥，不解密。两者都支持 `--page N`、`--page-size N`、`--all`。
+`list` 与 `search` 读 vault 分支，显示 `PROFILE`、`FIELD`、`KIND`、`SIZE`、`NAME`。不需要私钥，不解密。
+
+在终端下打开分页 TUI。左右键翻页。直接键入字符按文件名过滤，Backspace 删除，Esc 清空过滤，Ctrl+C 退出。`--page-size N` 设每页行数（默认 20），`--all` 单页显示全部。非终端输出纯文本，`--page N` 选择页码。
 
 ```bash
-coffer list --page-size 10 --page 2
+coffer list --page-size 10
 coffer search '^deepseek-v4\.'
 ```
 

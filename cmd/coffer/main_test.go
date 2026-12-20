@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ProjAnvil/coffer/internal/core"
 )
 
 func TestRootCommands(t *testing.T) {
@@ -101,5 +103,26 @@ func TestRootLineModeHelp(t *testing.T) {
 	root.SetArgs([]string{})
 	if err := root.Execute(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPagerRows(t *testing.T) {
+	entries := []core.RemoteEntry{
+		{Name: "deepseek-v4.api-key.coffer", Size: 4},
+		{Name: "deepseek-v4.meta", Size: 2},
+		{Name: "README.md", Size: 1},
+	}
+	rows := pagerRows(entries)
+	if len(rows) != 3 {
+		t.Fatalf("rows = %d", len(rows))
+	}
+	if rows[0].Profile != "deepseek-v4" || rows[0].Field != "api-key" || rows[0].Kind != "kv" {
+		t.Fatalf("row 0 = %+v", rows[0])
+	}
+	if rows[1].Kind != "meta" || rows[1].Size != 2 {
+		t.Fatalf("row 1 = %+v", rows[1])
+	}
+	if rows[2].Kind != "other" || rows[2].Profile != "" {
+		t.Fatalf("row 2 = %+v", rows[2])
 	}
 }
