@@ -79,6 +79,14 @@ func (v *vaultServer) serve(w http.ResponseWriter, r *http.Request) {
 	defer v.mu.Unlock()
 	switch r.Method {
 	case http.MethodGet:
+		if path == "" {
+			out := make([]core.RemoteEntry, 0, len(v.files))
+			for name, b := range v.files {
+				out = append(out, core.RemoteEntry{Name: name, Path: name, SHA: v.sha(b), Size: len(b), Type: "file"})
+			}
+			_ = json.NewEncoder(w).Encode(out)
+			return
+		}
 		b, ok := v.files[path]
 		if !ok {
 			w.WriteHeader(http.StatusNotFound)
@@ -176,6 +184,46 @@ func TestCLIFullWorkflow(t *testing.T) {
 	}
 	if err := run("verify", "--config", "coffer.yaml"); err != nil {
 		t.Fatal(err)
+	}
+
+	// list: five vault files, paged in groups of two.
+	for _, tc := range []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"list", "--page-size", "2"}, []string{"page 1/3, showing 1-2 of 5", "next: --page 2", "KIND"}},
+		{[]string{"list", "--page", "2", "--page-size", "2"}, []string{"page 2/3, showing 3-4 of 5", "next: --page 3", "prev: --page 1"}},
+		{[]string{"list", "--all"}, []string{"5 entries"}},
+		{[]string{"list"}, []string{"5 entries"}},
+		{[]string{"search", "api-key"}, []string{"deepseek-v4.api-key.coffer", "kv", "1 entries"}},
+		{[]string{"search", "^deepseek-v4\\."}, []string{"5 entries"}},
+		{[]string{"search", "zzz"}, []string{"no matching key files"}},
+	} {
+		root := newRootCmd()
+		var buf strings.Builder
+		root.SetOut(&buf)
+		root.SetArgs(tc.args)
+		if err := root.Execute(); err != nil {
+			t.Fatalf("%v: %v", tc.args, err)
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(buf.String(), w) {
+				t.Fatalf("%v: missing %q in\n%s", tc.args, w, buf.String())
+			}
+		}
+	}
+	root := newRootCmd()
+	var buf strings.Builder
+	root.SetOut(&buf)
+	root.SetArgs([]string{"search", "["})
+	if err := root.Execute(); err == nil || !strings.Contains(err.Error(), "invalid regex") {
+		t.Fatalf("want invalid regex error, got %v", err)
+	}
+	root = newRootCmd()
+	root.SetOut(&buf)
+	root.SetArgs([]string{"list", "--page", "9"})
+	if err := root.Execute(); err == nil || !strings.Contains(err.Error(), "out of range") {
+		t.Fatalf("want out of range error, got %v", err)
 	}
 }
 

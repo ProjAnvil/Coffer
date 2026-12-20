@@ -98,6 +98,16 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		f.gets = append(f.gets, path)
+		if path == "" {
+			out := make([]RemoteEntry, 0, len(f.files))
+			for name, b := range f.files {
+				out = append(out, RemoteEntry{
+					Name: name, Path: name, SHA: f.blobSHA(b), Size: len(b), Type: "file",
+				})
+			}
+			_ = json.NewEncoder(w).Encode(out)
+			return
+		}
 		b, ok := f.files[path]
 		if !ok {
 			w.WriteHeader(http.StatusNotFound)

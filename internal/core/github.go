@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -98,6 +99,24 @@ func (c *Client) Get(path, ref string) (*FileResponse, error) {
 		return nil, err
 	}
 	return &f, nil
+}
+
+// List fetches a Contents API directory listing at ref. path may be empty for
+// the repository root.
+func (c *Client) List(path, ref string) ([]RemoteEntry, error) {
+	u := c.endpoint(path)
+	if ref != "" {
+		u += "?ref=" + url.QueryEscape(ref)
+	}
+	req, err := http.NewRequest(http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	var entries []RemoteEntry
+	if err := c.do(req, &entries); err != nil {
+		return nil, err
+	}
+	return entries, nil
 }
 
 // Bytes decodes the base64 content.

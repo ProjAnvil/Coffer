@@ -154,6 +154,8 @@ coffer init                                 create Coffer keypair and local conf
 coffer add --template llm                   fill a profile, encrypt, upload
 coffer set --profile P --field F             rotate one field value
 coffer verify --config coffer.yaml           decrypt in memory; print field names and versions only
+coffer list                                  list remote vault key files
+coffer search <regex>                        search remote vault key files by name regex
 coffer --no-tui ...                         force line-mode CLI
 ```
 
@@ -253,6 +255,14 @@ Msg types: `checkProfileMsg{exists bool, err error}`, `uploadProgressMsg{done, t
 - Do not write input history files, do not cache completions, and do not print plaintext to stderr.
 
 **Secrets in line mode**. The line-mode CLI reads the secret from stdin with terminal echo disabled. It is not read from a flag, because flags enter `ps` and shell history. CI can pass the `COFFER_API_KEY` environment variable, which does not touch disk. With no TTY and no environment variable, it reports an error immediately instead of waiting silently.
+
+### 8.7 list and search
+
+`coffer list` lists the vault root at the configured branch through `GET /repos/{owner}/{repo}/contents/?ref={branch}`. `coffer search <regex>` filters the same listing with a Go RE2 regular expression on the file name. Neither command decrypts anything, reads the identity, or prints values.
+
+Each row shows `PROFILE`, `FIELD`, `KIND`, `SIZE`, and `NAME`. The name parser accepts `${profile}.meta` as kind `meta` and `${profile}.${field}.coffer` as kind `kv`, after profile and field validation. Any other file is kind `other`.
+
+Rows sort by name. Paging uses `--page N` (1-based, default 1), `--page-size N` (default 20), and `--all`. A page size of 0 disables paging. The footer shows the page, the visible range, and the total. Out-of-range pages and invalid regular expressions fail loud.
 
 ## 9. Reader Side Contract
 

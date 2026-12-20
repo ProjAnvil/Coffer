@@ -173,7 +173,16 @@ coffer init                                 create Coffer keypair and local conf
 coffer add --template llm                   fill a profile, encrypt, upload
 coffer set --profile P --field F             rotate one field value
 coffer verify --config coffer.yaml           decrypt in memory; print field names and versions only
+coffer list                                  list remote vault key files
+coffer search <regex>                        search remote vault key files by name regex
 coffer --no-tui ...                         force line-mode CLI
+```
+
+`list` and `search` read the vault branch and print `PROFILE`, `FIELD`, `KIND`, `SIZE`, and `NAME`. They need no identity and decrypt nothing. Both support `--page N`, `--page-size N`, and `--all`.
+
+```bash
+coffer list --page-size 10 --page 2
+coffer search '^deepseek-v4\.'
 ```
 
 `--no-tui` or `COFFER_NO_TUI=1` forces line mode. Non-TTY stdin/stdout degrades to line mode automatically. `--repo owner/repo` or `$COFFER_REPO` supplies the vault address. In CI, `COFFER_API_KEY` supplies secret fields without a TTY.

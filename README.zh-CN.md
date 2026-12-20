@@ -175,7 +175,16 @@ coffer init                                 create Coffer keypair and local conf
 coffer add --template llm                   fill a profile, encrypt, upload
 coffer set --profile P --field F             rotate one field value
 coffer verify --config coffer.yaml           decrypt in memory; print field names and versions only
+coffer list                                  list remote vault key files
+coffer search <regex>                        search remote vault key files by name regex
 coffer --no-tui ...                         force line-mode CLI
+```
+
+`list` 与 `search` 读 vault 分支，输出 `PROFILE`、`FIELD`、`KIND`、`SIZE`、`NAME`。不需要私钥，不解密。两者都支持 `--page N`、`--page-size N`、`--all`。
+
+```bash
+coffer list --page-size 10 --page 2
+coffer search '^deepseek-v4\.'
 ```
 
 `--no-tui` 或 `COFFER_NO_TUI=1` 强制行式。stdin/stdout 非 TTY 时自动退化为行式。`--repo owner/repo` 或 `$COFFER_REPO` 提供 vault 地址。CI 用 `COFFER_API_KEY` 传 secret 字段，无需 TTY。

@@ -10,7 +10,10 @@ import (
 
 func TestRootCommands(t *testing.T) {
 	root := newRootCmd()
-	want := map[string]bool{"init": false, "add": false, "set": false, "verify": false}
+	want := map[string]bool{
+		"init": false, "add": false, "set": false,
+		"verify": false, "list": false, "search": false,
+	}
 	for _, c := range root.Commands() {
 		if _, ok := want[c.Name()]; ok {
 			want[c.Name()] = true
