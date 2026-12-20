@@ -62,16 +62,18 @@ cd Coffer
 go build -o coffer ./cmd/coffer
 ```
 
-SDK 安装：
+SDK 独立发版。每份 SDK 有自己的 tag 和 GitHub Release。直接从 GitHub 安装：
 
-| 语言 | 安装 |
+| 语言 | 从 GitHub 安装 |
 |---|---|
 | Go | `go get github.com/ProjAnvil/coffer/sdks/go@v0.1.0` |
-| TypeScript | `npm install @projanvil/coffer` |
-| Python | `pip install coffer-sdk` |
-| Rust | `cargo add coffer-sdk` |
+| TypeScript | `npm install https://github.com/ProjAnvil/Coffer/releases/download/typescript-sdk-v0.1.0/projanvil-coffer-0.1.0.tgz` |
+| Python | `pip install "coffer-sdk @ git+https://github.com/ProjAnvil/Coffer.git@sdks/python/v0.1.0#subdirectory=sdks/python"` |
+| Rust | `cargo add coffer-sdk --git https://github.com/ProjAnvil/Coffer.git --tag sdks/rust/v0.1.0` |
 
-Python 与 Rust 需要参考实现 `age` CLI v1.4.0+ 作为解密助手。Go 与 TypeScript 原生解密。见 [sdks/README.md](sdks/README.md)。
+Go 子目录模块必须用 `sdks/go/vX.Y.Z` 形式的 tag 前缀。pip 用 `#subdirectory=`。Cargo 遍历仓库树找 crate。npm 没有 subdirectory 语法，TypeScript SDK 因此以 `.tgz` release asset 发布。根 `vX.Y.Z` tag 发布 CLI。
+
+Python 与 Rust 需要参考实现 `age` CLI v1.4.0+ 作为解密助手。Go 与 TypeScript 原生解密。tag 规则与发布流程见 [sdks/README.md](sdks/README.md)。
 
 ## 快速开始
 

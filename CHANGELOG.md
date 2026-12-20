@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Independent SDK releases: `sdks/go/vX.Y.Z`, `sdks/python/vX.Y.Z`, `sdks/rust/vX.Y.Z`, and `typescript-sdk-vX.Y.Z` tags with a GitHub Release each.
+- GitHub-native install commands for all four SDKs, including a packed `.tgz` release asset for TypeScript.
+- `release-sdk.yml` workflow to validate the manifest version, tag, and publish a single SDK.
+
+### Changed
+
+- README install table now uses GitHub install commands instead of unpublished registry packages.
+
 ## [0.1.0] - 2026-12-21
 
 First public release. Initial development version: the public API may change before 1.0.0.

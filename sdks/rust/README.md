@@ -4,6 +4,14 @@ Decryption uses the reference `age` CLI v1.4.0+ because the `age` crate 0.13.0
 does not implement Coffer's `mlkem768x25519` stanza. Plaintext stays in the
 Rust process memory.
 
+## Install
+
+```bash
+cargo add coffer-sdk --git https://github.com/ProjAnvil/Coffer.git --tag sdks/rust/v0.1.0
+```
+
+Cargo scans the repository tree for the crate, so no subdirectory path is needed. The SDK tag is `sdks/rust/vX.Y.Z`.
+
 ```rust
 use coffer_sdk::{load, Options};
 

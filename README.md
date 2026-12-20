@@ -60,16 +60,18 @@ cd Coffer
 go build -o coffer ./cmd/coffer
 ```
 
-SDK install:
+SDKs are released independently. Each has its own tag and GitHub Release. Install directly from GitHub:
 
-| Language | Install |
+| Language | Install from GitHub |
 |---|---|
 | Go | `go get github.com/ProjAnvil/coffer/sdks/go@v0.1.0` |
-| TypeScript | `npm install @projanvil/coffer` |
-| Python | `pip install coffer-sdk` |
-| Rust | `cargo add coffer-sdk` |
+| TypeScript | `npm install https://github.com/ProjAnvil/Coffer/releases/download/typescript-sdk-v0.1.0/projanvil-coffer-0.1.0.tgz` |
+| Python | `pip install "coffer-sdk @ git+https://github.com/ProjAnvil/Coffer.git@sdks/python/v0.1.0#subdirectory=sdks/python"` |
+| Rust | `cargo add coffer-sdk --git https://github.com/ProjAnvil/Coffer.git --tag sdks/rust/v0.1.0` |
 
-Python and Rust need the reference `age` CLI v1.4.0+ as a decrypt helper. Go and TypeScript decrypt natively. See [sdks/README.md](sdks/README.md).
+Go requires the `sdks/go/vX.Y.Z` tag prefix for subdirectory modules. pip uses `#subdirectory=`. Cargo scans the repository tree for the crate. npm has no subdirectory syntax, so the TypeScript SDK ships as a `.tgz` release asset. The root `vX.Y.Z` tag releases the CLI.
+
+Python and Rust need the reference `age` CLI v1.4.0+ as a decrypt helper. Go and TypeScript decrypt natively. See [sdks/README.md](sdks/README.md) for tag rules and the release workflow.
 
 ## Quick start
 

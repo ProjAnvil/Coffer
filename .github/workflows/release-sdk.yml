@@ -1,0 +1,131 @@
+name: release-sdk
+
+on:
+  workflow_dispatch:
+    inputs:
+      sdk:
+        description: SDK to release
+        required: true
+        type: choice
+        options:
+          - go
+          - python
+          - rust
+          - typescript
+      version:
+        description: SemVer version, for example 0.1.0
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve tag and verify manifest
+        id: meta
+        env:
+          SDK: ${{ inputs.sdk }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$'; then
+            echo "Invalid SemVer version: $VERSION" >&2
+            exit 1
+          fi
+          case "$SDK" in
+            go)          tag="sdks/go/v$VERSION" ;;
+            python)      tag="sdks/python/v$VERSION" ;;
+            rust)        tag="sdks/rust/v$VERSION" ;;
+            # No slash: the tag is part of a release download URL.
+            typescript)  tag="typescript-sdk-v$VERSION" ;;
+          esac
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            echo "Tag already exists: $tag" >&2
+            exit 1
+          fi
+          if [ "$SDK" != "go" ]; then
+            python3 - "$SDK" "$VERSION" <<'PY'
+          import json, re, sys
+          sdk, version = sys.argv[1], sys.argv[2]
+          paths = {
+              "python": "sdks/python/pyproject.toml",
+              "rust": "sdks/rust/Cargo.toml",
+              "typescript": "sdks/typescript/package.json",
+          }
+          text = open(paths[sdk], encoding="utf-8").read()
+          if sdk == "typescript":
+              found = json.loads(text)["version"]
+          else:
+              found = re.search(r'^version\s*=\s*"([^"]+)"', text, re.M).group(1)
+          if found != version:
+              raise SystemExit(f"{paths[sdk]} has {found}, expected {version}")
+          print(f"{paths[sdk]}: {found}")
+          PY
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "sdk=$SDK" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v4
+        if: inputs.sdk == 'typescript'
+        with:
+          node-version: 22
+
+      - name: Build and pack the npm tarball
+        if: inputs.sdk == 'typescript'
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd sdks/typescript
+          npm install --no-audit --no-fund
+          npm run build
+          npm pack --pack-destination .
+          tgz="projanvil-coffer-$VERSION.tgz"
+          test -f "$tgz"
+          echo "tgz=$tgz" >> "$GITHUB_OUTPUT"
+        id: pack
+
+      - name: Create annotated tag
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "Release $TAG"
+          git push origin "$TAG"
+
+      - name: Write release notes
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          SDK: ${{ steps.meta.outputs.sdk }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          cat > notes.md <<EOF
+          Release of the $SDK SDK at version $VERSION.
+
+          See [CHANGELOG.md](https://github.com/ProjAnvil/Coffer/blob/main/CHANGELOG.md) for changes and [sdks/README.md](https://github.com/ProjAnvil/Coffer/blob/main/sdks/README.md) for install commands.
+
+          Tag: \`$TAG\`
+          EOF
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          TGZ: ${{ steps.pack.outputs.tgz }}
+        run: |
+          set -euo pipefail
+          args=(--verify-tag --title "$TAG" --notes-file notes.md)
+          if [ -n "$TGZ" ]; then
+            args+=("sdks/typescript/$TGZ")
+          fi
+          gh release create "$TAG" "${args[@]}"

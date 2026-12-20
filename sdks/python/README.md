@@ -4,6 +4,14 @@ Zero Python dependencies. Decryption uses the reference `age` CLI v1.4.0+
 because `pyrage` implements `mlkem768p256tag`, not Coffer's
 `mlkem768x25519` stanza. Plaintext stays in Python process memory.
 
+## Install
+
+```bash
+pip install "coffer-sdk @ git+https://github.com/ProjAnvil/Coffer.git@sdks/python/v0.1.0#subdirectory=sdks/python"
+```
+
+`#subdirectory=` points pip at the package root. The SDK tag is `sdks/python/vX.Y.Z`.
+
 ```python
 from coffer import load
 
