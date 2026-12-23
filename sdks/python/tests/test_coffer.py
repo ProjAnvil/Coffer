@@ -31,50 +31,31 @@ VALUES = {
 }
 
 
-def age_tools():
-    d = os.environ.get("COFFER_AGE_BIN")
-    if d:
-        age, keygen = os.path.join(d, "age"), os.path.join(d, "age-keygen")
-    else:
-        age, keygen = shutil.which("age"), shutil.which("age-keygen")
-    if not age or not keygen or not os.path.exists(age) or not os.path.exists(keygen):
-        raise unittest.SkipTest("age v1.4.0 CLI not available; set COFFER_AGE_BIN")
-    return age, keygen
+def load_fixture():
+    """Committed fixture: one hybrid identity plus encrypted fields for
+    three profiles, produced by the Go reference implementation. Keeps the
+    cross-implementation contract pinned without any age CLI at test time."""
+    import base64
+    import json
+    import os
+
+    here = os.path.dirname(__file__)
+    with open(os.path.join(here, "fixtures.json"), encoding="utf-8") as f:
+        raw = json.load(f)
+    files = {k: base64.b64decode(v) for k, v in raw["files"].items()}
+    return raw["identity"], files
 
 
 def make_fixture():
-    age, keygen = age_tools()
+    identity, files = load_fixture()
     tmp = tempfile.mkdtemp(prefix="coffer-fixture-")
-    identity_path = os.path.join(tmp, "identity")
-    subprocess.run([keygen, "-o", identity_path], check=True, capture_output=True)
-    recipient = subprocess.run(
-        [keygen, "-y", identity_path], check=True, capture_output=True, text=True
-    ).stdout.strip().splitlines()[0]
-    files = {
-        "demo.meta": json.dumps({
-            "schema_version": 1,
-            "profile": "demo",
-            "template": {"id": "llm", "version": 1, "fields": list(FIELDS)},
-            "version": 1,
-        }).encode()
-    }
-    for name in FIELDS:
-        envelope = json.dumps({
-            "profile": "demo", "field": name, "value": VALUES[name],
-            "version": 1, "updated_at": "2026-12-18T00:00:00Z",
-        }).encode()
-        cipher = subprocess.run(
-            [age, "--encrypt", "-r", recipient], input=envelope,
-            check=True, capture_output=True,
-        ).stdout
-        files[f"demo.{name}.coffer"] = cipher
-    return age, identity_path, files, tmp
+    return identity, files, tmp
 
 
 class CofferSDKTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.age, cls.identity_path, cls.files, cls.tmp = make_fixture()
+        cls.identity, cls.files, cls.tmp = make_fixture()
 
     @classmethod
     def tearDownClass(cls):
@@ -95,8 +76,8 @@ class CofferSDKTests(unittest.TestCase):
     def options(self, **kwargs):
         base = dict(
             profile="demo", repo="o/r", commit=TEST_COMMIT,
-            identity=Path(self.identity_path).read_text(),
-            age_bin=self.age, fetcher=self.fetcher(),
+            identity=self.identity,
+            fetcher=self.fetcher(),
         )
         base.update(kwargs)
         return base
@@ -105,7 +86,7 @@ class CofferSDKTests(unittest.TestCase):
         calls = []
         res = load(**self.options(fetcher=self.fetcher(calls=calls)))
         self.assertEqual(res.profile, "demo")
-        self.assertEqual(res.template, "llm")
+        self.assertEqual(res.template, "custom")
         for name in FIELDS:
             self.assertEqual(res.values[name], VALUES[name])
             self.assertEqual(res.versions[name], 1)
@@ -118,8 +99,8 @@ class CofferSDKTests(unittest.TestCase):
         p = os.path.join(self.tmp, "coffer.yaml")
         Path(p).write_text(f"profile: demo\nrepo: o/r\ncommit: {TEST_COMMIT}\n")
         res = load(
-            config_path=p, age_bin=self.age,
-            identity=Path(self.identity_path).read_text(), fetcher=self.fetcher(),
+            config_path=p,
+            identity=self.identity, fetcher=self.fetcher(),
         )
         self.assertEqual(res.values["api-key"], VALUES["api-key"])
 

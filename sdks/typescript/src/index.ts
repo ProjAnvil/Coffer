@@ -63,12 +63,12 @@ export async function load(options: LoadOptions = {}): Promise<Result> {
     values: {},
     versions: {},
   };
-  for (const field of FIELDS) {
+  for (const field of meta.template.fields) {
     const cipher = await fetchFile(`${cfg.profile}.${field}.coffer`);
     const plain = await decrypter.decrypt(cipher, "text");
     const env = parseEnvelope(JSON.parse(plain), cfg.profile, field);
     if (env.version < 1) throw new Error(`${field}: invalid version ${env.version}`);
-    const floor = options.minVersions?.[field];
+    const floor = (options.minVersions as Record<string, number> | undefined)?.[field];
     if (floor !== undefined && env.version < floor) {
       throw new Error(`${field}: version ${env.version} below floor ${floor}`);
     }
@@ -135,11 +135,15 @@ async function resolveIdentity(explicit?: string): Promise<string> {
 
 function parseMeta(m: Meta, profile: string): Meta {
   if (m.profile !== profile) throw new Error(`meta profile mismatch: got ${m.profile}, want ${profile}`);
-  if (m.template.id !== "llm" || m.template.version !== 1) {
-    throw new Error(`unsupported template ${m.template.id} v${m.template.version}`);
-  }
-  if (m.template.fields.length !== FIELDS.length || FIELDS.some((f, i) => m.template.fields[i] !== f)) {
-    throw new Error("meta fields do not match llm v1");
+  // The pinned llm v1 template keeps its compile-time field list; any
+  // other id reads its fields from the commit-pinned meta itself
+  // (free-form --fields profiles). The pin defines the surface either way.
+  if (m.template.id === "llm") {
+    if (m.template.fields.length !== FIELDS.length || FIELDS.some((f, i) => m.template.fields[i] !== f)) {
+      throw new Error("meta fields do not match llm v1");
+    }
+  } else if (m.template.fields.length === 0) {
+    throw new Error("meta carries no field list");
   }
   return m;
 }

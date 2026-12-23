@@ -53,21 +53,17 @@ def load(
     api_base: str | None = None,
     fetcher: Fetcher | None = None,
     min_versions: Mapping[str, int] | None = None,
-    age_bin: str | None = None,
 ) -> Result:
     """Load one profile and decrypt all fields into memory."""
     cfg = _resolve_config(config_path, profile, repo, commit)
     identity_ref = _resolve_identity(identity)
     fetch = fetcher or _github_fetcher(cfg, token, api_base)
-    age = _resolve_age_bin(age_bin)
-    if not age:
-        raise CofferError("age CLI v1.4.0+ not found; set COFFER_AGE_BIN")
 
     meta = _parse_meta(json.loads(fetch(cfg["profile"] + ".meta").decode("utf-8")), cfg["profile"])
     result = Result(profile=cfg["profile"], template=meta["template"]["id"])
-    for name in FIELDS:
+    for name in meta["template"]["fields"]:
         cipher = fetch(f"{cfg['profile']}.{name}.coffer")
-        plain = _decrypt(age, identity_ref, cipher)
+        plain = _decrypt(identity_ref, cipher)
         env = _parse_envelope(json.loads(plain.decode("utf-8")), cfg["profile"], name)
         if env["version"] < 1:
             raise CofferError(f"{name}: invalid version {env['version']}")
@@ -115,69 +111,48 @@ def _parse_project_config(text: str) -> dict[str, str]:
     return {"profile": out.get("profile", ""), "repo": out.get("repo", ""), "commit": out.get("commit", "")}
 
 
-def _resolve_identity(explicit: str | None) -> dict[str, str | None]:
-    """Return {'path': ..., 'content': ...}. Content is written to a temp file for the CLI."""
+def _resolve_identity(explicit: str | None) -> str:
+    """Return the identity CONTENT (the AGE-SECRET-KEY-... text).
+
+    Accepts the key text itself, COFFER_IDENTITY holding either, or the
+    default ~/.config/coffer/identity file. Decryption is native, so the
+    content never touches disk on our side.
+    """
     ref = explicit or os.environ.get("COFFER_IDENTITY") or ""
     # age-keygen files have comment lines before the key, so content may not
     # start with AGE-SECRET-KEY-. A path never contains a newline.
     if "AGE-SECRET-KEY-" in ref and ("\n" in ref or ref.startswith("AGE-SECRET-KEY-")):
-        return {"path": None, "content": ref}
+        return ref
     if ref:
-        return {"path": ref, "content": None}
-    return {
-        "path": str(Path.home() / ".config" / "coffer" / "identity"),
-        "content": None,
-    }
+        with open(ref, encoding="utf-8") as f:
+            return f.read()
+    with open(Path.home() / ".config" / "coffer" / "identity", encoding="utf-8") as f:
+        return f.read()
 
 
-def _resolve_age_bin(explicit: str | None) -> str | None:
-    if explicit:
-        return explicit
-    env = os.environ.get("COFFER_AGE_BIN")
-    if env:
-        return os.path.join(env, "age") if os.path.isdir(env) else env
-    return shutil.which("age")
+def _decrypt(identity_content: str, cipher: bytes) -> bytes:
+    # Native in-memory age decryption (hybrid mlkem768x25519 + X25519
+    # stanzas): no age CLI, no subprocess, nothing written to disk.
+    from .agedecrypt import decrypt, AgeError
 
-
-def _decrypt(age: str, identity_ref: dict[str, str | None], cipher: bytes) -> bytes:
-    tmp = None
     try:
-        if identity_ref["content"] is not None:
-            fd, tmp = tempfile.mkstemp(prefix="coffer-identity-")
-            os.fchmod(fd, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(identity_ref["content"] + "\n")
-            path = tmp
-        else:
-            path = identity_ref["path"]
-        proc = subprocess.run(
-            [age, "--decrypt", "-i", path],
-            input=cipher,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            check=False,
-        )
-        if proc.returncode != 0:
-            raise CofferError("decrypt failed: " + proc.stderr.decode("utf-8", "replace").strip())
-        return proc.stdout
-    except FileNotFoundError as exc:
-        raise CofferError(f"age CLI not found: {age}") from exc
-    finally:
-        if tmp is not None:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
+        return decrypt(identity_content, cipher)
+    except AgeError as exc:
+        raise CofferError(str(exc)) from exc
 
 
 def _parse_meta(m: dict, profile: str) -> dict:
     if m.get("profile") != profile:
         raise CofferError(f"meta profile mismatch: got {m.get('profile')}, want {profile}")
     tpl = m.get("template") or {}
-    if tpl.get("id") != "llm" or tpl.get("version") != 1:
-        raise CofferError(f"unsupported template {tpl.get('id')} v{tpl.get('version')}")
-    if tuple(tpl.get("fields") or ()) != FIELDS:
-        raise CofferError("meta fields do not match llm v1")
+    # The pinned llm v1 template keeps its compile-time field list; any
+    # other id reads its fields from the commit-pinned meta itself
+    # (free-form --fields profiles). The pin defines the surface either way.
+    if tpl.get("id") == "llm":
+        if tuple(tpl.get("fields") or ()) != FIELDS:
+            raise CofferError("meta fields do not match llm v1")
+    elif not tpl.get("fields"):
+        raise CofferError("meta carries no field list")
     return m
 
 
@@ -218,3 +193,66 @@ def _github_fetcher(cfg: dict[str, str], token: str | None, api_base: str | None
         return base64.b64decode(str(blob.get("content", "")).replace("\n", ""))
 
     return fetch
+
+
+# ---------------------------------------------------------------------------
+# ${coffer:<key>} expression expansion over env files
+# ---------------------------------------------------------------------------
+
+_EXPR = re.compile(r"\$\{coffer:([A-Za-z0-9_.-]+)\}")
+
+
+class EnvExpander:
+    """Resolves ``${coffer:<key>}`` expressions in env-file values.
+
+    Keys: ``<field>`` reads the profile pinned by the coffer.yaml beside
+    the env file; ``<profile>.<field>`` reads another profile at the same
+    pinned commit (a commit is a whole-vault snapshot). Profiles load once
+    and are cached; plaintext stays in memory.
+    """
+
+    def __init__(self, project_dir, **load_kwargs):
+        self._dir = str(project_dir)
+        self._config_path = os.path.join(self._dir, "coffer.yaml")
+        self._load_kwargs = load_kwargs
+        self._pinned: dict[str, str] | None = None
+        self._loaded: dict[str, Result] = {}
+
+    def expand(self, text: str) -> str:
+        def sub(m: "re.Match[str]") -> str:
+            return self._lookup(m.group(1))
+
+        return _EXPR.sub(sub, text)
+
+    def resolve_env_file(self, path) -> dict[str, str]:
+        out: dict[str, str] = {}
+        with open(path, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, _, value = line.partition("=")
+                out[key.strip()] = self.expand(value.strip())
+        return out
+
+    def _pinned_cfg(self) -> dict[str, str]:
+        if self._pinned is None:
+            self._pinned = _resolve_config(self._config_path, None, None, None)
+        return self._pinned
+
+    def _lookup(self, key: str) -> str:
+        profile, _, field = key.partition(".")
+        if not field:
+            profile, field = self._pinned_cfg()["profile"], profile
+        if profile not in self._loaded:
+            if profile == self._pinned_cfg()["profile"]:
+                self._loaded[profile] = load(self._config_path, **self._load_kwargs)
+            else:
+                cfg = self._pinned_cfg()
+                self._loaded[profile] = load(
+                    profile=profile, repo=cfg["repo"], commit=cfg["commit"], **self._load_kwargs
+                )
+        value = self._loaded[profile].get(field)
+        if value is None:
+            raise CofferError(f"profile {profile!r} has no field {field!r}")
+        return value

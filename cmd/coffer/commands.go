@@ -49,7 +49,7 @@ func initCmd() *cobra.Command {
 }
 
 func addCmd() *cobra.Command {
-	var templateID string
+	var templateID, fieldsSpec string
 	cmd := &cobra.Command{
 		Use:   "add",
 		Short: "fill a profile, encrypt, upload",
@@ -57,10 +57,11 @@ func addCmd() *cobra.Command {
 			if useTUI() {
 				return tui.Run("add")
 			}
-			return runAdd(templateID)
+			return runAdd(templateID, fieldsSpec)
 		},
 	}
 	cmd.Flags().StringVar(&templateID, "template", "llm", "template id")
+	cmd.Flags().StringVar(&fieldsSpec, "fields", "", "comma-separated field ids overriding the template (free-form fields; prompts read one value per line)")
 	return cmd
 }
 
@@ -81,10 +82,39 @@ func setCmd() *cobra.Command {
 	return cmd
 }
 
-func runAdd(templateID string) error {
+// templateFromMeta resolves the template for an existing profile: a known
+// builtin id, or the meta's own field snapshot (custom --fields profiles).
+func templateFromMeta(m *core.Meta) (core.Template, error) {
+	if tpl, err := core.GetTemplate(m.Template.ID); err == nil {
+		return tpl, nil
+	}
+	if len(m.Template.Fields) == 0 {
+		return core.Template{}, fmt.Errorf("meta carries no field list")
+	}
+	tpl := core.Template{ID: m.Template.ID, Version: m.Template.Version}
+	for _, name := range m.Template.Fields {
+		tpl.Fields = append(tpl.Fields, core.Field{ID: name, Prompt: name, Type: "string"})
+	}
+	return tpl, nil
+}
+
+func runAdd(templateID, fieldsSpec string) error {
 	tpl, err := core.GetTemplate(templateID)
 	if err != nil {
 		return err
+	}
+	if fieldsSpec != "" {
+		// Free-form fields override the built-in template. The field list
+		// is snapshotted into the profile's .meta, so readers stay
+		// commit-pinned to exactly these fields.
+		tpl = core.Template{ID: "custom", Version: 1}
+		for _, name := range strings.Split(fieldsSpec, ",") {
+			name = strings.TrimSpace(name)
+			if name == "" {
+				return fmt.Errorf("empty field name in --fields")
+			}
+			tpl.Fields = append(tpl.Fields, core.Field{ID: name, Prompt: name, Type: "string"})
+		}
 	}
 	profile, err := readLine("profile")
 	if err != nil {
@@ -155,7 +185,7 @@ func runSet(profile, field string) error {
 	if err != nil {
 		return err
 	}
-	tpl, err := core.GetTemplate(meta.Template.ID)
+	tpl, err := templateFromMeta(meta)
 	if err != nil {
 		return err
 	}

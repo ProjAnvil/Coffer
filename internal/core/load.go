@@ -88,17 +88,27 @@ func Load(f Fetcher, ids []age.Identity, p *ProjectConfig, floor MinVersion) (*R
 	if err != nil {
 		return nil, err
 	}
-	tpl, err := GetTemplate(m.Template.ID)
-	if err != nil {
-		return nil, err
-	}
-	// The registry is authoritative. Repo content cannot add fields.
-	if len(m.Template.Fields) != len(tpl.Fields) {
-		return nil, fmt.Errorf("meta fields do not match template %s", tpl.ID)
-	}
-	for i, name := range m.Template.Fields {
-		if name != tpl.Fields[i].ID {
-			return nil, fmt.Errorf("meta field %q does not match template %s", name, tpl.ID)
+	// Known builtin templates stay registry-authoritative. Custom
+	// (--fields) profiles carry their field list in the commit-pinned
+	// meta: the pin, not live repo state, defines the field surface.
+	var tpl Template
+	if t, err := GetTemplate(m.Template.ID); err == nil {
+		tpl = t
+		if len(m.Template.Fields) != len(tpl.Fields) {
+			return nil, fmt.Errorf("meta fields do not match template %s", tpl.ID)
+		}
+		for i, name := range m.Template.Fields {
+			if name != tpl.Fields[i].ID {
+				return nil, fmt.Errorf("meta field %q does not match template %s", name, tpl.ID)
+			}
+		}
+	} else {
+		if len(m.Template.Fields) == 0 {
+			return nil, fmt.Errorf("meta carries no field list")
+		}
+		tpl = Template{ID: m.Template.ID, Version: m.Template.Version}
+		for _, name := range m.Template.Fields {
+			tpl.Fields = append(tpl.Fields, Field{ID: name, Prompt: name, Type: "string"})
 		}
 	}
 

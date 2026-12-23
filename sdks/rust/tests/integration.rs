@@ -6,15 +6,21 @@ use std::net::TcpListener;
 use std::process::{Command, Stdio};
 use std::thread;
 
-use coffer_sdk::{load, load_with, resolve_config, Config, CofferError, Fetcher, Options, FIELDS};
+use coffer_sdk::{load, load_with, resolve_config, CofferError, Config, Fetcher, Options, FIELDS};
 
 const TEST_COMMIT: &str = "9f2c1ab0e5d3c8f7a6b4c2d1e0f9a8b7c6d5e4f3";
 
 fn values() -> HashMap<String, String> {
     HashMap::from([
         ("mode".to_string(), "openai".to_string()),
-        ("baseUrl".to_string(), "https://api.deepseek.com/v1".to_string()),
-        ("api-key".to_string(), "sk-fixture-key-1234567890".to_string()),
+        (
+            "baseUrl".to_string(),
+            "https://api.deepseek.com/v1".to_string(),
+        ),
+        (
+            "api-key".to_string(),
+            "sk-fixture-key-1234567890".to_string(),
+        ),
         ("model".to_string(), "deepseek-v4".to_string()),
     ])
 }
@@ -97,12 +103,22 @@ fn fixture() -> Fixture {
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        child.stdin.as_mut().unwrap().write_all(envelope.as_bytes()).unwrap();
+        child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(envelope.as_bytes())
+            .unwrap();
         let out = child.wait_with_output().unwrap();
         assert!(out.status.success());
         files.insert(format!("demo.{field}.coffer"), out.stdout);
     }
-    Fixture { dir, identity, files, age }
+    Fixture {
+        dir,
+        identity,
+        files,
+        age,
+    }
 }
 
 struct MapFetcher {
@@ -133,7 +149,14 @@ fn opts(f: &Fixture) -> Options {
 fn load_decrypts_in_memory() {
     let f = fixture();
     let cfg = resolve_config(&opts(&f)).unwrap();
-    let res = load_with(&opts(&f), &cfg, &MapFetcher { files: f.files.clone() }).unwrap();
+    let res = load_with(
+        &opts(&f),
+        &cfg,
+        &MapFetcher {
+            files: f.files.clone(),
+        },
+    )
+    .unwrap();
     assert_eq!(res.profile, "demo");
     assert_eq!(res.template, "llm");
     let vals = values();
@@ -157,7 +180,14 @@ fn load_rejects_tampering() {
 
     let mut floor = base.clone();
     floor.min_versions.insert("api-key".to_string(), 2);
-    assert!(load_with(&floor, &cfg, &MapFetcher { files: f.files.clone() }).is_err());
+    assert!(load_with(
+        &floor,
+        &cfg,
+        &MapFetcher {
+            files: f.files.clone()
+        }
+    )
+    .is_err());
 
     let mut corrupted = f.files.clone();
     let b = corrupted.get_mut("demo.api-key.coffer").unwrap();
@@ -166,7 +196,10 @@ fn load_rejects_tampering() {
     assert!(load_with(&base, &cfg, &MapFetcher { files: corrupted }).is_err());
 
     let mut swapped = f.files.clone();
-    swapped.insert("demo.model.coffer".to_string(), f.files["demo.api-key.coffer"].clone());
+    swapped.insert(
+        "demo.model.coffer".to_string(),
+        f.files["demo.api-key.coffer"].clone(),
+    );
     assert!(load_with(&base, &cfg, &MapFetcher { files: swapped }).is_err());
 
     let mut injected = f.files.clone();
@@ -188,14 +221,25 @@ fn load_rejects_tampering() {
 fn load_from_config_file() {
     let f = fixture();
     let p = f.dir.path().join("coffer.yaml");
-    fs::write(&p, format!("profile: demo\nrepo: o/r\ncommit: {TEST_COMMIT}\n")).unwrap();
+    fs::write(
+        &p,
+        format!("profile: demo\nrepo: o/r\ncommit: {TEST_COMMIT}\n"),
+    )
+    .unwrap();
     let mut o = opts(&f);
     o.config_path = Some(p);
     o.profile = None;
     o.repo = None;
     o.commit = None;
     let cfg = resolve_config(&o).unwrap();
-    let res = load_with(&o, &cfg, &MapFetcher { files: f.files.clone() }).unwrap();
+    let res = load_with(
+        &o,
+        &cfg,
+        &MapFetcher {
+            files: f.files.clone(),
+        },
+    )
+    .unwrap();
     assert_eq!(res.get("api-key"), Some("sk-fixture-key-1234567890"));
 }
 

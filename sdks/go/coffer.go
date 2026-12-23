@@ -18,7 +18,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Fields is the pinned llm v1 template. Repo content cannot add fields.
+// Fields is the pinned llm v1 template, kept for compatibility: callers
+// that pinned an llm-template profile can still reference these names.
+// Profiles created with free-form fields carry their field list in the
+// commit-pinned .meta; Load reads it from there.
 var Fields = []string{"mode", "baseUrl", "api-key", "model"}
 
 // Fetcher downloads one vault file from a pinned commit.
@@ -194,10 +197,12 @@ func loadWith(f Fetcher, ids []age.Identity, decrypt DecryptFunc, cfg *projectCo
 	res := &Result{
 		Profile:  cfg.Profile,
 		Template: m.Template.ID,
-		Values:   make(map[string]string, len(Fields)),
-		Versions: make(map[string]int, len(Fields)),
+		Values:   make(map[string]string, len(m.Template.Fields)),
+		Versions: make(map[string]int, len(m.Template.Fields)),
 	}
-	for _, field := range Fields {
+	// The field list is pinned by the .meta at the pinned commit — repo
+	// content under the pin defines the fields, rotation stays explicit.
+	for _, field := range m.Template.Fields {
 		cipher, err := f.Fetch(cfg.Profile + "." + field + ".coffer")
 		if err != nil {
 			return nil, fmt.Errorf("fetch %s: %w", field, err)
@@ -240,16 +245,21 @@ func parseMeta(b []byte, profile string) (*meta, error) {
 	if m.Profile != profile {
 		return nil, fmt.Errorf("meta profile mismatch: got %s, want %s", m.Profile, profile)
 	}
-	if m.Template.ID != "llm" || m.Template.Version != 1 {
-		return nil, fmt.Errorf("unsupported template %s v%d", m.Template.ID, m.Template.Version)
-	}
-	if len(m.Template.Fields) != len(Fields) {
-		return nil, fmt.Errorf("meta fields do not match llm v1")
-	}
-	for i, name := range m.Template.Fields {
-		if name != Fields[i] {
-			return nil, fmt.Errorf("meta field %q does not match llm v1", name)
+	// The pinned llm v1 template keeps its compile-time field list; any
+	// other template id reads its fields from the commit-pinned meta
+	// itself (free-form --fields profiles). The pin, not live repo state,
+	// defines the surface either way.
+	if m.Template.ID == "llm" {
+		if len(m.Template.Fields) != len(Fields) {
+			return nil, fmt.Errorf("meta fields do not match llm v1")
 		}
+		for i, name := range m.Template.Fields {
+			if name != Fields[i] {
+				return nil, fmt.Errorf("meta field %q does not match llm v1", name)
+			}
+		}
+	} else if len(m.Template.Fields) == 0 {
+		return nil, fmt.Errorf("meta carries no field list")
 	}
 	return &m, nil
 }
