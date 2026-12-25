@@ -11,7 +11,29 @@ export type Field = (typeof FIELDS)[number];
 export interface ProjectConfig {
   profile: string;
   repo: string;
-  commit: string;
+  commit?: string;
+  branch?: string;
+}
+
+export function configRef(cfg: ProjectConfig): string {
+  if (cfg.commit) return cfg.commit;
+  return cfg.branch || "main";
+}
+
+const BRANCH_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
+
+function validateBranch(branch: string): void {
+  if (
+    !BRANCH_RE.test(branch) ||
+    branch.includes("..") ||
+    branch.includes("//") ||
+    branch.includes("@{") ||
+    branch.endsWith("/") ||
+    branch.endsWith(".lock") ||
+    branch.endsWith(".")
+  ) {
+    throw new Error(`invalid branch ${JSON.stringify(branch)}`);
+  }
 }
 
 export interface LoadOptions extends Partial<ProjectConfig> {
@@ -21,7 +43,7 @@ export interface LoadOptions extends Partial<ProjectConfig> {
   apiBase?: string;
   /** Injectable fetcher. Returns raw ciphertext bytes for a vault path. */
   fetchFile?: (path: string) => Promise<Uint8Array>;
-  minVersions?: Partial<Record<Field, number>>;
+  minVersions?: Partial<Record<string, number>>;
 }
 
 export interface Result {
@@ -87,24 +109,36 @@ export function applyEnv(result: Result, mapping: Partial<Record<Field, string>>
 
 async function resolveConfig(o: LoadOptions): Promise<ProjectConfig> {
   let cfg: ProjectConfig;
-  if (o.configPath !== undefined || (o.profile === undefined && o.repo === undefined && o.commit === undefined)) {
+  if (
+    o.configPath !== undefined ||
+    (o.profile === undefined && o.repo === undefined && o.commit === undefined && o.branch === undefined)
+  ) {
     const text = await readFile(o.configPath ?? "coffer.yaml", "utf8");
     cfg = parseProjectConfig(text);
   } else {
-    cfg = { profile: o.profile ?? "", repo: o.repo ?? "", commit: o.commit ?? "" };
+    cfg = {
+      profile: o.profile ?? "",
+      repo: o.repo ?? "",
+      commit: o.commit || undefined,
+      branch: o.branch || undefined,
+    };
   }
-  if (cfg.profile === "" || cfg.commit === "") throw new Error("profile and commit are required");
+  if (cfg.profile === "") throw new Error("profile is required");
   const parts = cfg.repo.split("/");
   if (parts.length !== 2 || parts[0] === "" || parts[1] === "") {
     throw new Error(`invalid repo ${JSON.stringify(cfg.repo)}: want owner/repo`);
   }
-  if (!/^[0-9a-f]{40}$/.test(cfg.commit)) {
-    throw new Error(`invalid commit ${JSON.stringify(cfg.commit)}: want 40 hex chars`);
+  if (cfg.commit !== undefined) {
+    if (!/^[0-9a-f]{40}$/.test(cfg.commit)) {
+      throw new Error(`invalid commit ${JSON.stringify(cfg.commit)}: want 40 hex chars`);
+    }
+  } else if (cfg.branch !== undefined) {
+    validateBranch(cfg.branch);
   }
   return cfg;
 }
 
-/** Minimal YAML reader for the three-key coffer.yaml. */
+/** Minimal YAML reader for coffer.yaml. */
 export function parseProjectConfig(text: string): ProjectConfig {
   const out: Record<string, string> = {};
   for (const raw of text.split("\n")) {
@@ -114,7 +148,12 @@ export function parseProjectConfig(text: string): ProjectConfig {
     if (i < 0) throw new Error(`invalid config line: ${raw}`);
     out[line.slice(0, i).trim()] = line.slice(i + 1).trim().replace(/^["']|["']$/g, "");
   }
-  return { profile: out.profile ?? "", repo: out.repo ?? "", commit: out.commit ?? "" };
+  return {
+    profile: out.profile ?? "",
+    repo: out.repo ?? "",
+    ...(out.commit ? { commit: out.commit } : {}),
+    ...(out.branch ? { branch: out.branch } : {}),
+  };
 }
 
 async function resolveIdentity(explicit?: string): Promise<string> {
@@ -173,7 +212,8 @@ export function githubFetcher(cfg: ProjectConfig, o: LoadOptions): (path: string
 
   return async (path: string): Promise<Uint8Array> => {
     const root = `${base}/repos/${cfg.repo}`;
-    const file = await getJSON(`${root}/contents/${path}?ref=${cfg.commit}`);
+    const ref = encodeURIComponent(configRef(cfg));
+    const file = await getJSON(`${root}/contents/${path}?ref=${ref}`);
     if (typeof file.sha !== "string" || file.sha.length !== 40) throw new Error(`invalid blob sha ${file.sha}`);
     const blob = await getJSON(`${root}/git/blobs/${file.sha}`);
     if (blob.encoding !== "base64") throw new Error(`unexpected blob encoding ${blob.encoding}`);

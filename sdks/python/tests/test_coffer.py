@@ -20,7 +20,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from coffer import FIELDS, CofferError, Result, apply_env, load  # noqa: E402
-from coffer.sdk import _github_fetcher, _parse_project_config  # noqa: E402
+from coffer.sdk import _config_ref, _github_fetcher, _parse_project_config  # noqa: E402
 
 TEST_COMMIT = "9f2c1ab0e5d3c8f7a6b4c2d1e0f9a8b7c6d5e4f3"
 VALUES = {
@@ -134,10 +134,23 @@ class CofferSDKTests(unittest.TestCase):
     def test_parse_project_config(self):
         self.assertEqual(
             _parse_project_config(f"profile: demo\nrepo: o/r\ncommit: {TEST_COMMIT}\n"),
-            {"profile": "demo", "repo": "o/r", "commit": TEST_COMMIT},
+            {"profile": "demo", "repo": "o/r", "commit": TEST_COMMIT, "branch": ""},
         )
+        branch_cfg = _parse_project_config("profile: demo\nrepo: o/r\nbranch: users/alice\n")
+        self.assertEqual(branch_cfg["branch"], "users/alice")
+        self.assertEqual(_config_ref(branch_cfg), "users/alice")
+        self.assertEqual(_config_ref({"profile": "demo", "repo": "o/r"}), "main")
         with self.assertRaises(CofferError):
             _parse_project_config("not a mapping")
+
+    def test_load_with_branch_ref(self):
+        p = os.path.join(self.tmp, "coffer.yaml")
+        Path(p).write_text("profile: demo\nrepo: o/r\nbranch: users/alice\n")
+        res = load(config_path=p, identity=self.identity, fetcher=self.fetcher())
+        self.assertEqual(res.values["api-key"], VALUES["api-key"])
+        res2 = load(**self.options(commit=None, branch="users/alice"))
+        self.assertEqual(res2.values["api-key"], VALUES["api-key"])
+        self.assertRaises(CofferError, load, **self.options(commit=None, branch="bad..branch"))
 
 
 class FetcherTests(unittest.TestCase):

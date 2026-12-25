@@ -184,10 +184,25 @@ func TestProjectConfigValidate(t *testing.T) {
 		{Profile: "p", Repo: "o", Commit: testCommit},
 		{Profile: "p", Repo: "o/r", Commit: "abc"},
 		{Profile: "p", Repo: "o/r", Commit: strings.Repeat("z", 40)},
+		{Profile: "p", Repo: "o/r", Branch: "bad..branch"},
+		{Profile: "p", Repo: "o/r", Branch: "users/alice/"},
 	} {
 		if err := bad.Validate(); err == nil {
 			t.Fatalf("expected error for %+v", bad)
 		}
+	}
+	branch := &ProjectConfig{Profile: "p", Repo: "o/r", Branch: "users/alice"}
+	if err := branch.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if branch.Ref() != "users/alice" {
+		t.Fatalf("ref = %q", branch.Ref())
+	}
+	if good.Ref() != testCommit {
+		t.Fatalf("pin ref = %q", good.Ref())
+	}
+	if (&ProjectConfig{Profile: "p", Repo: "o/r"}).Ref() != DefaultBranch {
+		t.Fatal("default ref mismatch")
 	}
 }
 
@@ -217,7 +232,7 @@ func TestGitHubFetcher(t *testing.T) {
 	f := newFakeGitHub(t)
 	f.seed("p.meta", []byte(`{"schema_version":1}`))
 	c := clientFor(f)
-	fetcher := &GitHubFetcher{Client: c, Commit: "deadbeef"}
+	fetcher := &GitHubFetcher{Client: c, Ref: "users/alice"}
 	b, err := fetcher.Fetch("p.meta")
 	if err != nil {
 		t.Fatal(err)
@@ -231,9 +246,9 @@ func TestGitHubFetcher(t *testing.T) {
 }
 
 func TestNewGitHubFetcherUsesConfig(t *testing.T) {
-	f := &GitHubFetcher{Client: NewClient(&Config{Repo: "o/r", Branch: "main", Token: "t"}), Commit: testCommit}
+	f := &GitHubFetcher{Client: NewClient(&Config{Repo: "o/r", Branch: "main", Token: "t"}), Ref: testCommit}
 	nf := NewGitHubFetcher(&Config{Repo: "o/r", Branch: "main", Token: "t"}, testCommit)
-	if f.Commit != nf.Commit || f.Owner != nf.Owner {
+	if f.Ref != nf.Ref || f.Owner != nf.Owner {
 		t.Fatal("fetcher mismatch")
 	}
 }

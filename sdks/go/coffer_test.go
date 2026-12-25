@@ -175,6 +175,34 @@ func TestLoadFromConfigFile(t *testing.T) {
 	}
 }
 
+func TestLoadWithBranchRef(t *testing.T) {
+	identity, f, values := fixture(t)
+	p := t.TempDir() + "/coffer.yaml"
+	if err := os.WriteFile(p, []byte("profile: demo\nrepo: o/r\nbranch: users/alice\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Load(Options{ConfigPath: p, Identity: identity, Fetcher: f})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Values["api-key"] != values["api-key"] {
+		t.Fatal("value mismatch")
+	}
+	o := testOptions(identity, f)
+	o.Commit = ""
+	o.Branch = "users/alice"
+	if res2, err := Load(o); err != nil || res2.Values["api-key"] != values["api-key"] {
+		t.Fatalf("branch option load: %v", err)
+	}
+	o.Branch = "bad..branch"
+	if _, err := Load(o); err == nil {
+		t.Fatal("expected branch validation error")
+	}
+	if _, err := validateConfig(&projectConfig{Profile: "demo", Repo: "o/r"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestLoadIdentityResolution(t *testing.T) {
 	t.Setenv("COFFER_IDENTITY", "")
 	if _, err := loadIdentities("not-a-key-and-not-a-file"); err == nil {

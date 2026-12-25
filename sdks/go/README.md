@@ -5,7 +5,7 @@ Native PQ hybrid decryption with `filippo.io/age` v1.4.0. No external binary.
 ## Install
 
 ```bash
-go get github.com/ProjAnvil/coffer/sdks/go@v0.1.0
+go get github.com/ProjAnvil/coffer/sdks/go@v0.3.0
 ```
 
 The tag must be `sdks/go/vX.Y.Z`. Go requires the directory prefix for a module in a repository subdirectory. The root `vX.Y.Z` tag releases the CLI only.

@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-25
+
+Optional branch refs, personal branches, and `@USER` expression variables.
+
+### Added
+
+- Optional `branch` in `coffer.yaml` for reader-side ref selection. `commit` stays supported as the immutable pin and wins when both keys are present; omitting both defaults to `main`. All four SDKs and `coffer verify` now accept a commit SHA or a branch name, and `EnvExpander` cross-profile reads reuse the same ref.
+- `coffer init --personal-branch [--user NAME]` to create a dedicated `users/<user>` branch from the default branch head, store `branch` and `user` in local config, and print the matching `coffer.yaml` branch line. Existing identities are kept; config updates apply on repeat runs.
+- Flat `@USER` variable in `${coffer:<key>}` expressions across all four SDKs, resolved from `COFFER_USER`, local config `user`, or the OS user name and normalized to `profileRe`. Undefined variables fail loud. `@USER` avoids collision with dotenv and Compose `${VAR}` interpolation.
+
+### Changed
+
+- `MinVersions` / `min_versions` remains the rollback guard in branch mode, where the immutable commit pin is absent.
+- Local config `~/.config/coffer/config.yaml` now carries an optional `user` field. Token is still never written to disk.
+- Boundary semantics aligned across core and all four SDKs: commit SHA must be 40 lowercase hex chars; `@USER` normalization rejects non-ASCII input to prevent silent collisions; whitespace-only `COFFER_USER` falls through to local config or OS user name. TypeScript `LoadOptions.minVersions` accepts arbitrary field names for custom profiles.
+
 ## [0.2.0] - 2026-12-24
 
 Free-form profiles and `${coffer:...}` env expressions across all four SDKs; native decryption everywhere.
@@ -65,5 +81,7 @@ First public release. Initial development version: the public API may change bef
 - Legacy X25519-only recipients are rejected; only PQ hybrid keys are written.
 - `coffer verify` decrypts in memory and prints only field names and versions.
 
-[Unreleased]: https://github.com/ProjAnvil/Coffer/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/ProjAnvil/Coffer/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/ProjAnvil/Coffer/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/ProjAnvil/Coffer/releases/tag/v0.2.0
 [0.1.0]: https://github.com/ProjAnvil/Coffer/releases/tag/v0.1.0

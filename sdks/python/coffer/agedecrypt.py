@@ -2,8 +2,8 @@
 
 Implements the age v1 file format's decrypt path with the standard
 library plus `cryptography`: the ``mlkem768x25519`` (X-Wing) recipient
-stanza — HPKE (RFC 9180) base mode with KEM 0x647a, HKDF-SHA256 and
-ChaCha20-Poly1305 — plus the classic X25519 stanza, header MAC, and the
+stanza - HPKE (RFC 9180) base mode with KEM 0x647a, HKDF-SHA256 and
+ChaCha20-Poly1305 - plus the classic X25519 stanza, header MAC, and the
 chunked STREAM payload. Nothing shells out; no age CLI is needed.
 
 The wire details follow the Go reference implementation (filippo.io/age
@@ -95,7 +95,7 @@ def _bech32_decode(s: str) -> tuple[str, bytes]:
     s = s.lower()
     pos = s.rfind("1")
     if pos < 1 or pos + 7 > len(s):
-        # Note: no BIP-173 90-char limit — age keys exceed it.
+        # Note: no BIP-173 90-char limit - age keys exceed it.
         raise AgeError("invalid bech32 string")
     hrp = s[:pos]
     data = [_BECH32_CHARSET.index(c) for c in s[pos + 1:]]
@@ -184,7 +184,7 @@ def _parse_header(data: bytes) -> tuple[list[_Stanza], bytes, bytes, bytes]:
 # ---------------------------------------------------------------------------
 
 def _hkdf(info: bytes, ikm: bytes, salt: bytes | None, length: int) -> bytes:
-    """Full HKDF (extract+expand) — used for the age header/payload keys."""
+    """Full HKDF (extract+expand) - used for the age header/payload keys."""
     return HKDF(algorithm=hashes.SHA256(), length=length, salt=salt, info=info).derive(ikm)
 
 

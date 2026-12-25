@@ -1,14 +1,16 @@
 package core
 
 import (
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
+	"regexp"
 
 	"filippo.io/age"
 	"gopkg.in/yaml.v3"
 )
+
+var commitRe = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 // Fetcher downloads one vault file from a pinned commit.
 type Fetcher interface {
@@ -16,10 +18,23 @@ type Fetcher interface {
 }
 
 // ProjectConfig is the project-side coffer.yaml. It holds references, never values.
+// Commit pins an immutable snapshot; Branch is used when Commit is empty.
 type ProjectConfig struct {
 	Profile string `yaml:"profile"`
 	Repo    string `yaml:"repo"`
-	Commit  string `yaml:"commit"`
+	Commit  string `yaml:"commit,omitempty"`
+	Branch  string `yaml:"branch,omitempty"`
+}
+
+// Ref returns the Git ref to read: pinned commit wins over branch.
+func (p *ProjectConfig) Ref() string {
+	if p.Commit != "" {
+		return p.Commit
+	}
+	if p.Branch != "" {
+		return p.Branch
+	}
+	return DefaultBranch
 }
 
 // ReadProjectConfig loads and validates a project config file.
@@ -38,7 +53,7 @@ func ReadProjectConfig(path string) (*ProjectConfig, error) {
 	return &p, nil
 }
 
-// Validate checks that the config contains only references and a pinned commit.
+// Validate checks that the config contains only references and a valid ref.
 func (p *ProjectConfig) Validate() error {
 	if err := ValidateProfile(p.Profile); err != nil {
 		return err
@@ -46,11 +61,14 @@ func (p *ProjectConfig) Validate() error {
 	if err := ValidateRepo(p.Repo); err != nil {
 		return err
 	}
-	if len(p.Commit) != 40 {
-		return fmt.Errorf("invalid commit %q: want 40 hex chars", p.Commit)
+	if p.Commit != "" {
+		if !commitRe.MatchString(p.Commit) {
+			return fmt.Errorf("invalid commit %q: want 40 lowercase hex chars", p.Commit)
+		}
+		return nil
 	}
-	if _, err := hex.DecodeString(p.Commit); err != nil {
-		return fmt.Errorf("invalid commit %q: %w", p.Commit, err)
+	if p.Branch != "" {
+		return ValidateBranch(p.Branch)
 	}
 	return nil
 }
@@ -139,21 +157,21 @@ func Load(f Fetcher, ids []age.Identity, p *ProjectConfig, floor MinVersion) (*R
 	return res, nil
 }
 
-// GitHubFetcher reads pinned files through the Contents API. It works for
-// private repos, unlike raw.githubusercontent.com.
+// GitHubFetcher reads files at a pinned commit or branch through the
+// Contents API. It works for private repos, unlike raw.githubusercontent.com.
 type GitHubFetcher struct {
 	*Client
-	Commit string
+	Ref string
 }
 
-// NewGitHubFetcher builds a fetcher from local config and a pinned commit.
-func NewGitHubFetcher(cfg *Config, commit string) *GitHubFetcher {
-	return &GitHubFetcher{Client: NewClient(cfg), Commit: commit}
+// NewGitHubFetcher builds a fetcher from local config and a ref.
+func NewGitHubFetcher(cfg *Config, ref string) *GitHubFetcher {
+	return &GitHubFetcher{Client: NewClient(cfg), Ref: ref}
 }
 
-// Fetch returns the raw bytes of one file at the pinned commit.
+// Fetch returns the raw bytes of one file at the configured ref.
 func (f *GitHubFetcher) Fetch(path string) ([]byte, error) {
-	return f.GetFileBytes(path, f.Commit)
+	return f.GetFileBytes(path, f.Ref)
 }
 
 // ResultJSON is a test/debug helper. It serializes field names and versions

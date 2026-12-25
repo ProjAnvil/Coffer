@@ -176,7 +176,7 @@ func initTestHome(t *testing.T, repo string) ([]age.Identity, []age.Recipient) {
 	if repo == "" {
 		repo = "o/r"
 	}
-	if _, err := Init(repo, "main"); err != nil {
+	if _, err := Init(repo, "main", ""); err != nil {
 		t.Fatal(err)
 	}
 	ids, err := LoadIdentities()

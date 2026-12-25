@@ -23,7 +23,8 @@ The repository can be public. Ciphertext is authenticated encryption; Git is onl
 - field: one entry in a template, corresponding to one kv file.
 - meta: plaintext metadata file recording the template snapshot used by that profile.
 - vault repo: single source of truth, stores all meta and kv files.
-- reference: profile name and commit SHA in the project config, without values.
+- reference: profile name plus a commit SHA or branch name in the project config, without values.
+- user: normalized Coffer identity name used for `@USER` expressions and `users/<user>` branches.
 - writer side: CLI and TUI modes of the same binary; writes the repository.
 - reader side: SDKs for each language; reads the repository.
 
@@ -43,7 +44,7 @@ repo: owner/coffer-vault
 commit: 9f2c1ab0e5d3c8f7a6b4c2d1e0f9a8b7c6d5e4f3a
 ```
 
-`commit` pins a commit SHA and does not follow a branch. `profile` is a global name. Multiple projects referencing the same profile reuse the same group of keys. Different projects can reference different profiles.
+`commit` is optional. If absent, `branch` selects the ref; if both are absent, `main` is used. `commit` wins when both are present. A commit pin is immutable and does not follow a branch. A branch read follows the branch head and relies on branch protection plus `MinVersion` floors for rollback resistance. `profile` is a global name. Multiple projects referencing the same profile reuse the same group of keys. Different projects can reference different profiles.
 
 Data flow:
 
@@ -172,8 +173,10 @@ End-to-end flow: `init` generates a keypair. `add` encrypts plaintext with the p
 1. Create `~/.config/coffer/` with mode 0700.
 2. Generate a Coffer-specific keypair. Use the PQ hybrid recipient from age v1.3.0+, or `age-plugin-pq`. The private key comes from the system CSPRNG; user-supplied passphrase-derived keys are not accepted. Legacy non-PQ X25519-only keys are forbidden; v1.4.0 warns about them and a future version will refuse to encrypt to them.
 3. Write the private key to `~/.config/coffer/identity` with mode 0600. Write the public key to `~/.config/coffer/recipient` with mode 0644.
-4. Write `~/.config/coffer/config.yaml` containing `repo: owner/repo` and `branch`. The token is read from `$GITHUB_TOKEN` or `$COFFER_TOKEN` and is never written to disk.
+4. Write `~/.config/coffer/config.yaml` containing `repo`, `branch`, and optional `user`. The token is read from `$GITHUB_TOKEN` or `$COFFER_TOKEN` and is never written to disk.
 5. Print the recipient fingerprint and ask the user to confirm.
+
+**Personal branch option.** `coffer init --personal-branch [--user NAME]` derives `user` from `--user`, `$COFFER_USER`, or the OS user name, then normalizes it to `profileRe`: lowercase, non-alphanumeric runs collapsed to `-`, leading and trailing separators rejected. It sets `branch` to `users/<user>`, creates that branch from the default branch head via `GET /git/ref/heads/{default}` then `POST /git/refs`, and stores `branch` and `user` in local config. An existing identity is never overwritten; only config is updated. GitHub branch protection on `users/*` enforces write ownership.
 
 The private key does not enter the repository, container images, or the project working directory.
 
@@ -211,7 +214,7 @@ Rotates a single field. Difference from `add`: the profile must already exist an
 4. Encrypt to produce new ciphertext, with `version` = old value + 1 and `updated_at` = current time.
 5. PUT with the old `sha` to overwrite. Other files and meta are untouched.
 
-The monotonic `version` check is enforced on the reader side. A project pinned to a commit SHA must update `commit` in `coffer.yaml` to see the new value. This is an explicit action, not automatic following.
+The monotonic `version` check is enforced on the reader side. A project pinned to a commit SHA must update `commit` in `coffer.yaml` to see the new value. This is an explicit action, not automatic following. A project reading `branch` sees the new value on its next start.
 
 ### 8.5 Token Permissions
 
@@ -293,6 +296,19 @@ The CLI helper is a decryption dependency, not a security boundary. Plaintext st
 
 All four SDKs implement the same four steps: `loadIdentity`, `fetch`, `age.Decrypt`, envelope validation. All four have offline unit tests and real-vault integration tests. Run `make sdk-test` and `make sdk-e2e`.
 
+### 9.1 Expression variables
+
+`EnvExpander` resolves `${coffer:<key>}` in `.env` values. The key grammar is flat: `<field>` or `<profile>.<field>`, with an optional `@USER` variable token. Nested `${...}` forms are not supported.
+
+```
+${coffer:@USER.api-key}          -> profile "alice", field "api-key"
+${coffer:deepseek-@USER.api-key} -> profile "deepseek-alice", field "api-key"
+```
+
+`@USER` resolves from `COFFER_USER`, then `user` in `~/.config/coffer/config.yaml`, then the OS user name. Whitespace-only values fall through. Normalization follows `profileRe` and rejects non-ASCII input so distinct OS users cannot silently collapse to the same profile prefix. An unknown `@VAR` or unresolved `@USER` fails loud; no empty-string fallback. After expansion, the profile and field must match `profileRe` and `fieldRe`. Foreign `${...}` forms pass through untouched. Dotenv tools do not expand `@USER`, so expansion order with external tools is deterministic.
+
+Branches and `@USER` partition namespaces and write permissions. They do not provide cryptographic isolation: any org member with repo read access can read all ciphertext, and a profile encrypted to another user's recipient cannot be decrypted or rotated. Cryptographic isolation requires encrypting each profile to its recipient set.
+
 ## 10. Security Boundary and Deployment Assumptions
 
 Coffer blocks source code, `.env`, git history, shell history, command-line arguments, logs, and disk caches. Plaintext exists only in the application process memory.
@@ -313,7 +329,7 @@ Not done: do not outsource encryption to system commands. `Cmd.Args` enters `ps`
 
 The private key can currently decrypt every field of every profile, so it is a single point of compromise. The directory is 0700 and the file 0600; an AI coding agent on the same machine under the same user can read it directly, which is equivalent to obtaining all api keys.
 
-age provides authentication, so tampering with ciphertext causes decryption to fail. But age does not guarantee "who uploaded it": anyone who can push can replace ciphertext to cause DoS or roll back to a valid ciphertext from an older commit. Pin the commit SHA, enforce the monotonic `version` check, and if necessary add Sigstore or minisign signatures with the public key pinned on the application side.
+age provides authentication, so tampering with ciphertext causes decryption to fail. But age does not guarantee "who uploaded it": anyone who can push can replace ciphertext to cause DoS or roll back to a valid ciphertext from an older commit. Pin the commit SHA, enforce the monotonic `version` check, and if necessary add Sigstore or minisign signatures with the public key pinned on the application side. Branch mode follows a mutable ref and gives up the immutable pin; use branch protection and version floors there.
 
 A public repo exposes all profile names and field names, which is metadata leakage and generally acceptable. It also means ciphertext is archived by anyone indefinitely: rotating the master key requires re-encrypting every file, and old ciphertext stays in git history forever. Therefore every api key value inside must be rotated after a master key change. The same applies to revocation: re-encrypt all files to the remaining recipients and rotate the values.
 

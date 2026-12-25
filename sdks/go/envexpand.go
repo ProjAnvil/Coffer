@@ -4,16 +4,87 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 // envExpr matches one ${coffer:<key>} expression anywhere in a value. The
 // key is either "<field>" (the pinned profile's field) or
-// "<profile>.<field>" (explicit cross-profile). Non-coffer ${...} forms
-// pass through untouched.
-var envExpr = regexp.MustCompile(`\$\{coffer:([A-Za-z0-9_.-]+)}`)
+// "<profile>.<field>" (explicit cross-profile). A flat @USER token is
+// expanded before lookup. Non-coffer ${...} forms pass through untouched.
+var envExpr = regexp.MustCompile(`\$\{coffer:([A-Za-z0-9_@.-]+)}`)
+
+var (
+	varExpr     = regexp.MustCompile(`@([A-Za-z][A-Za-z0-9_]*)`)
+	keyRe       = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+	profileRe   = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+	fieldRe     = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)
+	userCleanRe = regexp.MustCompile(`[^a-z0-9]+`)
+)
+
+// resolveUser returns the normalized Coffer user name from COFFER_USER,
+// ~/.config/coffer/config.yaml (user), or the OS user name.
+func resolveUser() (string, error) {
+	raw := strings.TrimSpace(os.Getenv("COFFER_USER"))
+	if raw == "" {
+		if home, err := os.UserHomeDir(); err == nil {
+			if b, err := os.ReadFile(filepath.Join(home, ".config", "coffer", "config.yaml")); err == nil {
+				var c struct {
+					User string `yaml:"user"`
+				}
+				if yaml.Unmarshal(b, &c) == nil {
+					raw = c.User
+				}
+			}
+		}
+	}
+	if raw == "" {
+		if u, err := user.Current(); err == nil {
+			raw = u.Username
+		}
+	}
+	for _, r := range raw {
+		if r > 0x7f {
+			return "", fmt.Errorf("coffer: cannot resolve user %q: non-ASCII", raw)
+		}
+	}
+	u := strings.Trim(userCleanRe.ReplaceAllString(strings.ToLower(strings.TrimSpace(raw)), "-"), "-")
+	if !profileRe.MatchString(u) {
+		return "", fmt.Errorf("coffer: cannot resolve user %q: set COFFER_USER", raw)
+	}
+	return u, nil
+}
+
+func expandKeyVars(key string) (string, error) {
+	var user string
+	var varErr error
+	out := varExpr.ReplaceAllStringFunc(key, func(m string) string {
+		if m[1:] != "USER" {
+			varErr = fmt.Errorf("coffer: unknown variable %q", m)
+			return m
+		}
+		if user == "" {
+			var err error
+			user, err = resolveUser()
+			if err != nil {
+				varErr = err
+				return m
+			}
+		}
+		return user
+	})
+	if varErr != nil {
+		return "", varErr
+	}
+	if !keyRe.MatchString(out) {
+		return "", fmt.Errorf("coffer: invalid key %q", key)
+	}
+	return out, nil
+}
 
 // EnvExpander resolves ${coffer:<key>} expressions against the vault. The
 // zero value is not usable: build one with NewEnvExpander. Profiles load
@@ -35,7 +106,7 @@ func NewEnvExpander(dir string, opts Options) *EnvExpander {
 }
 
 // Expand replaces every ${coffer:<key>} in s with its decrypted value.
-// Missing fields and unreachable profiles are errors — a template that
+// Missing fields and unreachable profiles are errors - a template that
 // silently half-expands is worse than a loud failure.
 func (e *EnvExpander) Expand(s string) (string, error) {
 	var loadErr error
@@ -63,6 +134,10 @@ func (e *EnvExpander) Expand(s string) (string, error) {
 // Neither profile nor field names may contain dots, so the first dot is
 // always the split.
 func (e *EnvExpander) lookup(key string) (string, error) {
+	key, err := expandKeyVars(key)
+	if err != nil {
+		return "", err
+	}
 	profile, field := "", key
 	if i := strings.Index(key, "."); i > 0 && i < len(key)-1 {
 		profile, field = key[:i], key[i+1:]
@@ -74,6 +149,9 @@ func (e *EnvExpander) lookup(key string) (string, error) {
 		}
 		profile = p.Profile
 	}
+	if !profileRe.MatchString(profile) || !fieldRe.MatchString(field) {
+		return "", fmt.Errorf("coffer: invalid key %q", key)
+	}
 	res, ok := e.loaded[profile]
 	if !ok {
 		opts := e.opts
@@ -83,13 +161,13 @@ func (e *EnvExpander) lookup(key string) (string, error) {
 			opts.Profile = ""
 		} else {
 			// Cross-profile: resolveConfig ignores opts.Profile whenever
-			// ConfigPath is set, so spell the triple out explicitly —
+			// ConfigPath is set, so spell the triple out explicitly:
 			// same repo and commit as the pin, different profile.
 			p, err := e.pinned()
 			if err != nil {
 				return "", err
 			}
-			opts.Profile, opts.Repo, opts.Commit = profile, p.Repo, p.Commit
+			opts.Profile, opts.Repo, opts.Commit, opts.Branch = profile, p.Repo, p.Commit, p.Branch
 			opts.ConfigPath = ""
 		}
 		var err error
@@ -120,7 +198,7 @@ func (e *EnvExpander) pinned() (*projectConfig, error) {
 	return p, nil
 }
 
-// ResolveEnvFile reads a .env-format file and returns its full key→value
+// ResolveEnvFile reads a .env-format file and returns its full key-to-value
 // map with every ${coffer:<key>} expression expanded. Comments and blank
 // lines are skipped; plain values pass through verbatim; a value may mix
 // expressions with literal text.

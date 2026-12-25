@@ -7,7 +7,7 @@ import { newEnvExpander } from "./envexpand.js";
 import { type LoadOptions } from "./index.js";
 
 // Fixture: two profiles (app, shared) with fields SECRET and SUFFIX,
-// served from an in-memory fetcher — no network, no disk vault.
+// served from an in-memory fetcher - no network, no disk vault.
 async function fixture(): Promise<{ dir: string; opts: LoadOptions }> {
   const dir = await mkdtemp(join(tmpdir(), "coffer-env-"));
   const { generateHybridIdentity, identityToRecipient, Encrypter } = await import("age-encryption");
@@ -15,7 +15,7 @@ async function fixture(): Promise<{ dir: string; opts: LoadOptions }> {
   const recipient = await identityToRecipient(identity);
   const opts: LoadOptions = { identity };
   const files = new Map<string, Uint8Array>();
-  for (const profile of ["app", "shared"]) {
+  for (const profile of ["app", "shared", "alice-smith"]) {
     const meta = {
       schema_version: 1,
       profile,
@@ -65,6 +65,21 @@ test("resolveEnvFile: mixed plain and expressions", async () => {
   assert.equal(kv.PLAIN, "as-is");
   assert.equal(kv.MIX, "app-SECRET-value-shared-SUFFIX-value");
   assert.equal(kv.CROSS, "shared-SECRET-value");
+});
+
+test("expand: @USER variable", async () => {
+  const { dir, opts } = await fixture();
+  const prev = process.env.COFFER_USER;
+  process.env.COFFER_USER = "Alice_Smith";
+  try {
+    const e = newEnvExpander(dir, opts);
+    assert.equal(await e.expand("${coffer:@USER.SECRET}"), "alice-smith-SECRET-value");
+    await assert.rejects(e.expand("${coffer:@FOO.SECRET}"), /unknown variable/);
+    await assert.rejects(e.expand("${coffer:app.@USER}"), /has no field/);
+  } finally {
+    if (prev === undefined) delete process.env.COFFER_USER;
+    else process.env.COFFER_USER = prev;
+  }
 });
 
 test("missing field is a loud error", async () => {

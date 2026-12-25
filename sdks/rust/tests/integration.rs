@@ -243,6 +243,36 @@ fn load_from_config_file() {
     assert_eq!(res.get("api-key"), Some("sk-fixture-key-1234567890"));
 }
 
+#[test]
+fn load_with_branch_ref() {
+    let f = fixture();
+    let p = f.dir.path().join("coffer.yaml");
+    fs::write(&p, "profile: demo\nrepo: o/r\nbranch: users/alice\n").unwrap();
+    let mut o = opts(&f);
+    o.config_path = Some(p);
+    o.profile = None;
+    o.repo = None;
+    o.commit = None;
+    let cfg = resolve_config(&o).unwrap();
+    assert_eq!(cfg.reference(), "users/alice");
+    let res = load_with(
+        &o,
+        &cfg,
+        &MapFetcher {
+            files: f.files.clone(),
+        },
+    )
+    .unwrap();
+    assert_eq!(res.get("api-key"), Some("sk-fixture-key-1234567890"));
+
+    let mut bad = o.clone();
+    bad.config_path = None;
+    bad.profile = Some("demo".to_string());
+    bad.repo = Some("o/r".to_string());
+    bad.branch = Some("bad..branch".to_string());
+    assert!(resolve_config(&bad).is_err());
+}
+
 /// Tiny HTTP server for the two-step fetcher test.
 #[test]
 fn github_fetcher_two_step_is_binary_safe() {
@@ -280,6 +310,7 @@ fn github_fetcher_two_step_is_binary_safe() {
         profile: "demo".to_string(),
         repo: "o/r".to_string(),
         commit: TEST_COMMIT.to_string(),
+        branch: String::new(),
     };
     let mut o = Options::default();
     o.api_base = Some(format!("http://127.0.0.1:{port}"));

@@ -7,7 +7,7 @@ Rust process memory.
 ## Install
 
 ```bash
-cargo add coffer-sdk --git https://github.com/ProjAnvil/Coffer.git --tag sdks/rust/v0.1.0
+cargo add coffer-sdk --git https://github.com/ProjAnvil/Coffer.git --tag sdks/rust/v0.3.0
 ```
 
 Cargo scans the repository tree for the crate, so no subdirectory path is needed. The SDK tag is `sdks/rust/vX.Y.Z`.

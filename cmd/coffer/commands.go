@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	osuser "os/user"
 	"strings"
 
 	"github.com/ProjAnvil/coffer/internal/core"
@@ -13,11 +14,12 @@ import (
 )
 
 func initCmd() *cobra.Command {
-	var repo, branch string
+	var repo, branch, userArg string
+	var personal bool
 	cmd := &cobra.Command{
 		Use:   "init",
 		Short: "create Coffer keypair and local config",
-		RunE: func(_ *cobra.Command, _ []string) error {
+		RunE: func(c *cobra.Command, _ []string) error {
 			if repo == "" {
 				repo = os.Getenv("COFFER_REPO")
 			}
@@ -31,12 +33,59 @@ func initCmd() *cobra.Command {
 			if err := core.ValidateRepo(repo); err != nil {
 				return err
 			}
-			recipient, err := core.Init(repo, branch)
+			user := strings.TrimSpace(userArg)
+			if user == "" {
+				user = strings.TrimSpace(os.Getenv("COFFER_USER"))
+			}
+			if personal && user == "" {
+				if u, err := osuser.Current(); err == nil {
+					user = u.Username
+				}
+			}
+			if user != "" {
+				var err error
+				user, err = core.NormalizeUser(user)
+				if err != nil {
+					return fmt.Errorf("invalid --user: %w", err)
+				}
+			}
+			if personal {
+				branch = "users/" + user
+			}
+			if err := core.ValidateBranch(branch); err != nil {
+				return err
+			}
+
+			exists, err := core.IdentityExists()
 			if err != nil {
 				return err
 			}
+			recipient, err := core.Init(repo, branch, user)
+			if err != nil {
+				return err
+			}
+			if exists && c.Flags().Changed("branch") && !personal {
+				if err := core.SaveConfig(core.Config{Repo: repo, Branch: branch, User: user}); err != nil {
+					return err
+				}
+			}
+			if personal {
+				cfg, err := core.LoadConfig()
+				if err != nil {
+					return err
+				}
+				if err := core.EnsureUserBranch(core.NewClient(cfg), branch); err != nil {
+					return fmt.Errorf("create personal branch %q: %w", branch, err)
+				}
+				fmt.Printf("personal branch: %s\n", branch)
+				fmt.Printf("add to coffer.yaml: branch: %s\n", branch)
+			}
 			if recipient == "" {
-				fmt.Println("identity already exists; nothing to do")
+				if personal || c.Flags().Changed("branch") || user != "" {
+					fmt.Println("identity already exists; local config updated")
+				} else {
+					fmt.Println("identity already exists; nothing to do")
+				}
 				return nil
 			}
 			fmt.Printf("recipient: %s...\n", recipient[:16])
@@ -44,7 +93,9 @@ func initCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&repo, "repo", "", "vault repo as owner/repo")
-	cmd.Flags().StringVar(&branch, "branch", "main", "vault branch")
+	cmd.Flags().StringVar(&branch, "branch", core.DefaultBranch, "vault branch")
+	cmd.Flags().StringVar(&userArg, "user", "", "Coffer user name for @USER expressions and personal branch")
+	cmd.Flags().BoolVar(&personal, "personal-branch", false, "use a dedicated users/<user> branch")
 	return cmd
 }
 
@@ -225,7 +276,7 @@ func verifyCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			res, err := core.Load(core.NewGitHubFetcher(cfg, p.Commit), ids, p, nil)
+			res, err := core.Load(core.NewGitHubFetcher(cfg, p.Ref()), ids, p, nil)
 			if err != nil {
 				return err
 			}

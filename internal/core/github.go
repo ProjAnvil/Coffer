@@ -88,7 +88,7 @@ type FileResponse struct {
 func (c *Client) Get(path, ref string) (*FileResponse, error) {
 	u := c.endpoint(path)
 	if ref != "" {
-		u += "?ref=" + ref
+		u += "?ref=" + url.QueryEscape(ref)
 	}
 	req, err := http.NewRequest(http.MethodGet, u, nil)
 	if err != nil {
@@ -199,4 +199,68 @@ func (c *Client) RawURL(commit, path string) string {
 		base = "https://raw.githubusercontent.com"
 	}
 	return base + "/" + c.Owner + "/" + c.Repo + "/" + commit + "/" + path
+}
+
+// RefResponse is the Git Refs API payload for one branch.
+type RefResponse struct {
+	Ref    string `json:"ref"`
+	Object struct {
+		SHA string `json:"sha"`
+	} `json:"object"`
+}
+
+func (c *Client) gitBase() string {
+	base := c.BaseURL
+	if base == "" {
+		base = "https://api.github.com"
+	}
+	return base + "/repos/" + c.Owner + "/" + c.Repo + "/git"
+}
+
+// GetRef reads a branch ref.
+func (c *Client) GetRef(branch string) (*RefResponse, error) {
+	req, err := http.NewRequest(http.MethodGet, c.gitBase()+"/ref/heads/"+branch, nil)
+	if err != nil {
+		return nil, err
+	}
+	var r RefResponse
+	if err := c.do(req, &r); err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+// CreateRef creates a branch at sha.
+func (c *Client) CreateRef(branch, sha string) error {
+	b, err := json.Marshal(map[string]string{"ref": "refs/heads/" + branch, "sha": sha})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequest(http.MethodPost, c.gitBase()+"/refs", bytes.NewReader(b))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	return c.do(req, nil)
+}
+
+// EnsureUserBranch creates branch from the default branch head if missing.
+func EnsureUserBranch(c *Client, branch string) error {
+	if err := ValidateBranch(branch); err != nil {
+		return err
+	}
+	if _, err := c.GetRef(branch); err == nil {
+		return nil
+	} else if !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	base := c.Branch
+	if base == "" || base == branch {
+		base = DefaultBranch
+	}
+	ref, err := c.GetRef(base)
+	if err != nil {
+		return err
+	}
+	return c.CreateRef(branch, ref.Object.SHA)
 }

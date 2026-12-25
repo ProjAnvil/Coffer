@@ -22,7 +22,7 @@ func twoProfileFixture(t *testing.T) (string, *mapFetcher) {
 		t.Fatal(err)
 	}
 	f := &mapFetcher{files: map[string][]byte{}}
-	for _, profile := range []string{"app", "shared"} {
+	for _, profile := range []string{"app", "shared", "alice-smith", "deepseek-alice-smith"} {
 		metaBytes, _ := json.Marshal(map[string]any{
 			"schema_version": 1, "profile": profile,
 			"template": map[string]any{"id": "custom", "version": 1, "fields": []string{"SECRET", "SUFFIX"}},
@@ -122,6 +122,41 @@ func TestResolveEnvFileMixed(t *testing.T) {
 	}
 	if kv["CROSS"] != "shared-SECRET-value" {
 		t.Fatalf("CROSS = %q", kv["CROSS"])
+	}
+}
+
+func TestExpandUserVariable(t *testing.T) {
+	ident, f := twoProfileFixture(t)
+	dir := t.TempDir()
+	writeYAML(t, filepath.Join(dir, "coffer.yaml"), "profile: app\nrepo: o/r\nbranch: main\n")
+
+	t.Setenv("COFFER_USER", "Alice_Smith")
+	e := NewEnvExpander(dir, Options{Identity: ident, Fetcher: f, Token: "t"})
+	got, err := e.Expand("${coffer:@USER.SECRET}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "alice-smith-SECRET-value" {
+		t.Fatalf("expand = %q", got)
+	}
+	if _, err := e.Expand("${coffer:@FOO.SECRET}"); err == nil {
+		t.Fatal("expected unknown variable error")
+	}
+	if _, err := e.Expand("${coffer:app.@USER}"); err == nil {
+		t.Fatal("expected invalid key error")
+	}
+
+	// COFFER_USER empty: local config user source.
+	t.Setenv("COFFER_USER", "")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.MkdirAll(filepath.Join(home, ".config", "coffer"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeYAML(t, filepath.Join(home, ".config", "coffer", "config.yaml"), "user: alice.smith\n")
+	e2 := NewEnvExpander(dir, Options{Identity: ident, Fetcher: f, Token: "t"})
+	if got, err := e2.Expand("${coffer:@USER.SECRET}"); err != nil || got != "alice-smith-SECRET-value" {
+		t.Fatalf("local user expand = %q, %v", got, err)
 	}
 }
 

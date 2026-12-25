@@ -7,7 +7,7 @@ because `pyrage` implements `mlkem768p256tag`, not Coffer's
 ## Install
 
 ```bash
-pip install "coffer-sdk @ git+https://github.com/ProjAnvil/Coffer.git@sdks/python/v0.1.0#subdirectory=sdks/python"
+pip install "coffer-sdk @ git+https://github.com/ProjAnvil/Coffer.git@sdks/python/v0.3.0#subdirectory=sdks/python"
 ```
 
 `#subdirectory=` points pip at the package root. The SDK tag is `sdks/python/vX.Y.Z`.

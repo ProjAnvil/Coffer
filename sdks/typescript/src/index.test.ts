@@ -9,6 +9,7 @@ import {
 import {
   FIELDS,
   applyEnv,
+  configRef,
   githubFetcher,
   load,
   parseProjectConfig,
@@ -118,6 +119,10 @@ test("parseProjectConfig handles the three keys", () => {
     repo: "o/r",
     commit: TEST_COMMIT,
   });
+  const branch = parseProjectConfig("profile: demo\nrepo: o/r\nbranch: users/alice\n");
+  assert.deepEqual(branch, { profile: "demo", repo: "o/r", branch: "users/alice" });
+  assert.equal(configRef(branch), "users/alice");
+  assert.equal(configRef({ profile: "demo", repo: "o/r" }), "main");
   assert.throws(() => parseProjectConfig("not a mapping"));
 });
 

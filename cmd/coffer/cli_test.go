@@ -18,10 +18,11 @@ import (
 )
 
 type vaultServer struct {
-	mu    sync.Mutex
-	files map[string][]byte
-	puts  []string
-	srv   *httptest.Server
+	mu        sync.Mutex
+	files     map[string][]byte
+	puts      []string
+	rejectRef string
+	srv       *httptest.Server
 }
 
 func newVaultServer(t *testing.T) *vaultServer {
@@ -75,6 +76,10 @@ func (v *vaultServer) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := strings.TrimPrefix(r.URL.Path, prefix)
+	if v.rejectRef != "" && r.URL.Query().Get("ref") == v.rejectRef {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	switch r.Method {

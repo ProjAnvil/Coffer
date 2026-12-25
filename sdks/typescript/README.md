@@ -6,7 +6,7 @@ Deno. ESM only.
 ## Install
 
 ```bash
-npm install https://github.com/ProjAnvil/Coffer/releases/download/typescript-sdk-v0.1.0/projanvil-coffer-0.1.0.tgz
+npm install https://github.com/ProjAnvil/Coffer/releases/download/typescript-sdk-v0.3.0/projanvil-coffer-0.3.0.tgz
 ```
 
 npm has no subdirectory syntax for git dependencies, so the SDK ships as a `.tgz` release asset. The tag is `typescript-sdk-vX.Y.Z` without a slash because it is part of the download URL.

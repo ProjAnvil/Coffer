@@ -60,6 +60,7 @@ pub struct Options {
     pub profile: Option<String>,
     pub repo: Option<String>,
     pub commit: Option<String>,
+    pub branch: Option<String>,
     pub identity: Option<String>,
     pub token: Option<String>,
     pub api_base: Option<String>,
@@ -72,6 +73,52 @@ pub struct Config {
     pub profile: String,
     pub repo: String,
     pub commit: String,
+    pub branch: String,
+}
+
+impl Config {
+    /// Returns the Git ref to read: commit pin wins over branch.
+    pub fn reference(&self) -> &str {
+        if !self.commit.is_empty() {
+            &self.commit
+        } else if !self.branch.is_empty() {
+            &self.branch
+        } else {
+            "main"
+        }
+    }
+}
+
+fn validate_branch(branch: &str) -> std::result::Result<(), CofferError> {
+    let ok = branch.len() <= 200
+        && branch.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && branch
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._/-".contains(&b))
+        && !branch.contains("..")
+        && !branch.contains("//")
+        && !branch.contains("@{")
+        && !branch.ends_with('/')
+        && !branch.ends_with(".lock")
+        && !branch.ends_with('.');
+    if ok {
+        Ok(())
+    } else {
+        Err(err(format!("invalid branch {branch:?}")))
+    }
+}
+
+/// Percent-encode a ref for use in a URL query value.
+fn encode_ref(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 pub trait Fetcher {
@@ -155,8 +202,11 @@ pub fn load_with(
 /// Build and validate the config used by `load_with`.
 pub fn resolve_config(opts: &Options) -> std::result::Result<Config, CofferError> {
     let use_file = opts.config_path.is_some()
-        || (opts.profile.is_none() && opts.repo.is_none() && opts.commit.is_none());
-    let mut cfg = if use_file {
+        || (opts.profile.is_none()
+            && opts.repo.is_none()
+            && opts.commit.is_none()
+            && opts.branch.is_none());
+    let cfg = if use_file {
         let p = opts
             .config_path
             .clone()
@@ -168,26 +218,34 @@ pub fn resolve_config(opts: &Options) -> std::result::Result<Config, CofferError
             profile: opts.profile.clone().unwrap_or_default(),
             repo: opts.repo.clone().unwrap_or_default(),
             commit: opts.commit.clone().unwrap_or_default(),
+            branch: opts.branch.clone().unwrap_or_default(),
         }
     };
-    if cfg.profile.is_empty() || cfg.commit.is_empty() {
-        return Err(err("profile and commit are required"));
+    if cfg.profile.is_empty() {
+        return Err(err("profile is required"));
     }
     let parts: Vec<&str> = cfg.repo.split('/').collect();
     if parts.len() != 2 || parts[0].is_empty() || parts[1].is_empty() {
         return Err(err(format!("invalid repo {:?}: want owner/repo", cfg.repo)));
     }
-    if cfg.commit.len() != 40 || !cfg.commit.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(err(format!(
-            "invalid commit {:?}: want 40 hex chars",
-            cfg.commit
-        )));
+    if !cfg.commit.is_empty() {
+        if cfg.commit.len() != 40
+            || !cfg.commit
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            return Err(err(format!(
+                "invalid commit {:?}: want 40 lowercase hex chars",
+                cfg.commit
+            )));
+        }
+    } else if !cfg.branch.is_empty() {
+        validate_branch(&cfg.branch)?;
     }
-    cfg.commit = cfg.commit.to_ascii_lowercase();
     Ok(cfg)
 }
 
-/// Minimal reader for the three-key coffer.yaml.
+/// Minimal reader for coffer.yaml.
 pub fn parse_project_config(text: &str) -> std::result::Result<Config, CofferError> {
     let mut map: HashMap<String, String> = HashMap::new();
     for raw in text.lines() {
@@ -207,6 +265,7 @@ pub fn parse_project_config(text: &str) -> std::result::Result<Config, CofferErr
         profile: map.remove("profile").unwrap_or_default(),
         repo: map.remove("repo").unwrap_or_default(),
         commit: map.remove("commit").unwrap_or_default(),
+        branch: map.remove("branch").unwrap_or_default(),
     })
 }
 
@@ -285,7 +344,7 @@ fn decrypt(identity_content: &str, cipher: &[u8]) -> std::result::Result<Vec<u8>
 pub struct GitHubFetcher {
     base: String,
     repo: String,
-    commit: String,
+    reference: String,
     token: String,
 }
 
@@ -305,7 +364,7 @@ impl GitHubFetcher {
         Self {
             base,
             repo: cfg.repo.clone(),
-            commit: cfg.commit.clone(),
+            reference: cfg.reference().to_string(),
             token,
         }
     }
@@ -327,7 +386,8 @@ impl GitHubFetcher {
 impl Fetcher for GitHubFetcher {
     fn fetch(&self, path: &str) -> std::result::Result<Vec<u8>, CofferError> {
         let root = format!("{}/repos/{}", self.base, self.repo);
-        let file = self.get_json(&format!("{root}/contents/{path}?ref={}", self.commit))?;
+        let ref_param = encode_ref(&self.reference);
+        let file = self.get_json(&format!("{root}/contents/{path}?ref={ref_param}"))?;
         let sha = file["sha"].as_str().unwrap_or("");
         if sha.len() != 40 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(err(format!("invalid blob sha {sha:?}")));
@@ -352,7 +412,94 @@ impl Fetcher for GitHubFetcher {
 
 fn coffer_expr() -> &'static regex::Regex {
     static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    RE.get_or_init(|| regex::Regex::new(r"\$\{coffer:([A-Za-z0-9_.-]+)\}").unwrap())
+    RE.get_or_init(|| regex::Regex::new(r"\$\{coffer:([A-Za-z0-9_@.-]+)\}").unwrap())
+}
+
+fn var_expr() -> &'static regex::Regex {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| regex::Regex::new(r"@([A-Za-z][A-Za-z0-9_]*)").unwrap())
+}
+
+fn key_re() -> &'static regex::Regex {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| regex::Regex::new(r"^[A-Za-z0-9_.-]+$").unwrap())
+}
+
+fn profile_re() -> &'static regex::Regex {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| regex::Regex::new(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$").unwrap())
+}
+
+fn field_re() -> &'static regex::Regex {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| regex::Regex::new(r"^[A-Za-z][A-Za-z0-9_-]*$").unwrap())
+}
+
+/// Resolves @USER from COFFER_USER, local config, or the OS user name.
+fn resolve_user() -> std::result::Result<String, CofferError> {
+    let mut raw = env::var("COFFER_USER").unwrap_or_default().trim().to_string();
+    if raw.is_empty() {
+        if let Ok(home) = env::var("HOME") {
+            let path = PathBuf::from(home).join(".config/coffer/config.yaml");
+            if let Ok(text) = fs::read_to_string(path) {
+                for line in text.lines() {
+                    if let Some((k, v)) = line.split_once(':') {
+                        if k.trim() == "user" {
+                            raw = v.trim().trim_matches('"').trim_matches('\'').to_string();
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if raw.is_empty() {
+        raw = env::var("LOGNAME")
+            .or_else(|_| env::var("USER"))
+            .or_else(|_| env::var("USERNAME"))
+            .unwrap_or_default();
+    }
+    if !raw.is_ascii() {
+        return Err(err(format!("cannot resolve user {raw:?}: non-ASCII")));
+    }
+    let mut u = String::new();
+    let mut prev_dash = false;
+    for c in raw.trim().to_lowercase().chars() {
+        if c.is_ascii_lowercase() || c.is_ascii_digit() {
+            u.push(c);
+            prev_dash = false;
+        } else if !prev_dash && !u.is_empty() {
+            u.push('-');
+            prev_dash = true;
+        }
+    }
+    let u = u.trim_matches('-');
+    if !profile_re().is_match(u) {
+        return Err(err(format!("cannot resolve user {raw:?}: set COFFER_USER")));
+    }
+    Ok(u.to_string())
+}
+
+fn expand_key_vars(key: &str) -> std::result::Result<String, CofferError> {
+    let mut user = String::new();
+    let mut out = String::new();
+    let mut last = 0usize;
+    for m in var_expr().find_iter(key) {
+        out.push_str(&key[last..m.start()]);
+        if &m.as_str()[1..] != "USER" {
+            return Err(err(format!("unknown variable {:?}", m.as_str())));
+        }
+        if user.is_empty() {
+            user = resolve_user()?;
+        }
+        out.push_str(&user);
+        last = m.end();
+    }
+    out.push_str(&key[last..]);
+    if !key_re().is_match(&out) {
+        return Err(err(format!("invalid key {key:?}")));
+    }
+    Ok(out)
 }
 
 /// Resolves `${coffer:<key>}` expressions in env-file values.
@@ -404,7 +551,7 @@ impl EnvExpander {
         Ok(out)
     }
 
-    /// Reads a .env-format file and returns its key→value map with every
+    /// Reads a .env-format file and returns its key-to-value map with every
     /// expression expanded. Comments and blank lines are skipped; plain
     /// values pass through verbatim.
     pub fn resolve_env_file(
@@ -437,23 +584,28 @@ impl EnvExpander {
         Ok(self.pinned.as_ref().unwrap())
     }
 
-    fn lookup(&mut self, key: &str) -> std::result::Result<String, CofferError> {
+    fn lookup(&mut self, raw_key: &str) -> std::result::Result<String, CofferError> {
+        let key = expand_key_vars(raw_key)?;
         let (profile, field) = match key.split_once('.') {
             Some((p, f)) if !p.is_empty() && !f.is_empty() => (p.to_string(), f.to_string()),
             _ => (self.pinned_cfg()?.profile.clone(), key.to_string()),
         };
+        if !profile_re().is_match(&profile) || !field_re().is_match(&field) {
+            return Err(err(format!("invalid key {key:?}")));
+        }
         if !self.loaded.contains_key(&profile) {
             let cfg = if profile == self.pinned_cfg()?.profile {
                 self.pinned_cfg()?.clone()
             } else {
-                let (repo, commit) = {
+                let (repo, commit, branch) = {
                     let p = self.pinned_cfg()?;
-                    (p.repo.clone(), p.commit.clone())
+                    (p.repo.clone(), p.commit.clone(), p.branch.clone())
                 };
                 Config {
                     profile: profile.clone(),
                     repo,
                     commit,
+                    branch,
                 }
             };
             let res = match &self.fetcher {

@@ -3,7 +3,9 @@ package core
 import (
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -13,6 +15,7 @@ import (
 type Config struct {
 	Repo   string `yaml:"repo"`
 	Branch string `yaml:"branch"`
+	User   string `yaml:"user,omitempty"`
 	Token  string `yaml:"-"`
 }
 
@@ -52,6 +55,10 @@ func ConfigPath() (string, error) {
 	return filepath.Join(d, "config.yaml"), nil
 }
 
+const DefaultBranch = "main"
+
+var branchRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$`)
+
 // ValidateRepo checks the owner/repo form of a vault address.
 func ValidateRepo(repo string) error {
 	parts := strings.Split(repo, "/")
@@ -59,6 +66,73 @@ func ValidateRepo(repo string) error {
 		return fmt.Errorf("invalid repo %q: want owner/repo", repo)
 	}
 	return nil
+}
+
+// ValidateBranch checks a Git branch name safe for API ref parameters.
+func ValidateBranch(branch string) error {
+	if !branchRe.MatchString(branch) ||
+		strings.Contains(branch, "..") ||
+		strings.Contains(branch, "//") ||
+		strings.Contains(branch, "@{") ||
+		strings.HasSuffix(branch, "/") ||
+		strings.HasSuffix(branch, ".lock") ||
+		strings.HasSuffix(branch, ".") {
+		return fmt.Errorf("invalid branch %q", branch)
+	}
+	return nil
+}
+
+// NormalizeUser maps an OS or configured user name to a valid profile prefix.
+func NormalizeUser(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	isAlnum := func(r rune) bool {
+		return (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')
+	}
+	runes := []rune(strings.ToLower(s))
+	if len(runes) == 0 || !isAlnum(runes[0]) || !isAlnum(runes[len(runes)-1]) {
+		return "", fmt.Errorf("invalid user %q", raw)
+	}
+	for _, r := range runes {
+		if r > 0x7f {
+			return "", fmt.Errorf("invalid user %q: non-ASCII", raw)
+		}
+	}
+	var b strings.Builder
+	prevDash := false
+	for _, r := range runes {
+		if isAlnum(r) {
+			b.WriteRune(r)
+			prevDash = false
+		} else if !prevDash {
+			b.WriteByte('-')
+			prevDash = true
+		}
+	}
+	u := b.String()
+	if err := ValidateProfile(u); err != nil {
+		return "", fmt.Errorf("invalid user %q: %w", raw, err)
+	}
+	return u, nil
+}
+
+// ResolveUser returns the Coffer user name from COFFER_USER, local config,
+// or the OS user name, in that order.
+func ResolveUser() (string, error) {
+	if raw := strings.TrimSpace(os.Getenv("COFFER_USER")); raw != "" {
+		return NormalizeUser(raw)
+	}
+	if p, err := ConfigPath(); err == nil {
+		if b, err := os.ReadFile(p); err == nil {
+			var c Config
+			if yaml.Unmarshal(b, &c) == nil && c.User != "" {
+				return NormalizeUser(c.User)
+			}
+		}
+	}
+	if u, err := user.Current(); err == nil && u.Username != "" {
+		return NormalizeUser(u.Username)
+	}
+	return "", fmt.Errorf("cannot resolve user: set COFFER_USER or run 'coffer init --user'")
 }
 
 // LoadConfig reads config.yaml and resolves the token from the environment.

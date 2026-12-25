@@ -61,15 +61,15 @@ Each SDK has its own version, tag, and GitHub Release. The root `vX.Y.Z` tag rel
 | Rust | `sdks/rust/vX.Y.Z` | `sdks/rust/Cargo.toml` |
 | TypeScript | `typescript-sdk-vX.Y.Z` | `sdks/typescript/package.json` |
 
-Go requires the directory prefix: a module in a repository subdirectory must be tagged `<directory>/vX.Y.Z`. The root `v0.1.0` tag does not publish `github.com/ProjAnvil/coffer/sdks/go`. The TypeScript tag has no slash because it appears in the release download URL.
+Go requires the directory prefix: a module in a repository subdirectory must be tagged `<directory>/vX.Y.Z`. The root `v0.3.0` tag does not publish `github.com/ProjAnvil/coffer/sdks/go`. The TypeScript tag has no slash because it appears in the release download URL.
 
 Install from GitHub:
 
 ```bash
-go get github.com/ProjAnvil/coffer/sdks/go@v0.1.0
-pip install "coffer-sdk @ git+https://github.com/ProjAnvil/Coffer.git@sdks/python/v0.1.0#subdirectory=sdks/python"
-cargo add coffer-sdk --git https://github.com/ProjAnvil/Coffer.git --tag sdks/rust/v0.1.0
-npm install https://github.com/ProjAnvil/Coffer/releases/download/typescript-sdk-v0.1.0/projanvil-coffer-0.1.0.tgz
+go get github.com/ProjAnvil/coffer/sdks/go@v0.3.0
+pip install "coffer-sdk @ git+https://github.com/ProjAnvil/Coffer.git@sdks/python/v0.3.0#subdirectory=sdks/python"
+cargo add coffer-sdk --git https://github.com/ProjAnvil/Coffer.git --tag sdks/rust/v0.3.0
+npm install https://github.com/ProjAnvil/Coffer/releases/download/typescript-sdk-v0.3.0/projanvil-coffer-0.3.0.tgz
 ```
 
 pip needs `#subdirectory=` because the package is not at the repository root. Cargo scans the repository tree for the crate, so no path is needed. npm has no subdirectory syntax for git dependencies, so the TypeScript SDK ships as a packed `.tgz` release asset. `dist/` is gitignored, therefore the workflow runs `npm run build` before `npm pack`.
@@ -77,7 +77,7 @@ pip needs `#subdirectory=` because the package is not at the repository root. Ca
 Release with `.github/workflows/release-sdk.yml`:
 
 ```bash
-gh workflow run release-sdk.yml -f sdk=python -f version=0.2.0
+gh workflow run release-sdk.yml -f sdk=python -f version=0.3.0
 ```
 
 The workflow checks the version against the manifest, creates an annotated tag, pushes it, and creates a GitHub Release. For TypeScript it also builds and uploads the tarball. Bump the manifest version first, then run the workflow. GitHub Packages is not used: it requires a classic PAT with `read:packages` even for public packages.

@@ -6,15 +6,15 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Go 1.27.4](https://img.shields.io/badge/Go-1.27.4-blue.svg)](go.mod)
 
-Coffer stores API keys as authenticated ciphertext in a single Git repository. A project keeps only a `coffer.yaml` reference. At startup the application fetches the ciphertext at a pinned commit, decrypts it with a local private key, and injects the values into memory.
+Coffer stores API keys as authenticated ciphertext in a single Git repository. A project keeps only a `coffer.yaml` reference. At startup the application fetches the ciphertext at a pinned commit or a branch, decrypts it with a local private key, and injects the values into memory.
 
-No `.env` in the project. No plaintext in git history. Rotate a key once and every project picks it up on its next start.
+No `.env` in the project. No plaintext in git history. Rotate a key once. Projects pinned to a commit opt in by updating the commit; projects on a branch pick it up on the next start.
 
 ## Highlights
 
 - **One vault, many projects.** Profiles are global names. Multiple projects referencing `deepseek-v4` share the same values.
 - **Post-quantum hybrid encryption.** age `mlkem768x25519` stanzas for the public-key layer, ChaCha20-Poly1305 for the symmetric layer. The vault repo can be public.
-- **Commit-pinned reads.** `coffer.yaml` pins a 40-hex commit SHA. Rotation is an explicit config change, never automatic following.
+- **Commit-pinned or branch reads.** `coffer.yaml` pins a 40-hex commit SHA by default. Replace `commit` with `branch` when automatic following is preferred.
 - **Binary-safe fetching.** The GitHub Contents API corrupts age payloads by UTF-8 re-encoding. SDKs use Contents to get the blob `sha`, then the Git Blobs API to get the original bytes.
 - **Four language SDKs.** Go, TypeScript, Python, and Rust implement the same read contract. Nothing is written to disk.
 - **One binary, two modes.** TUI on a terminal, line-mode CLI otherwise. Both call the same `internal/core`.
@@ -29,10 +29,10 @@ vault repo (single source of truth)
 local identity
   ~/.config/coffer/identity      private key, 0600, dir 0700
   ~/.config/coffer/recipient     public key
-  ~/.config/coffer/config.yaml   repo and branch only
+  ~/.config/coffer/config.yaml   repo, branch, user; no token
 
 project
-  coffer.yaml                    profile, repo, commit SHA; no values
+  coffer.yaml                    profile, repo, commit or branch; no values
 ```
 
 ```
@@ -49,7 +49,7 @@ The writer side (`cmd/coffer`, `internal/core`, `internal/tui`) encrypts and upl
 Requires Go 1.27.4 or later.
 
 ```bash
-go install github.com/ProjAnvil/coffer/cmd/coffer@v0.1.0
+go install github.com/ProjAnvil/coffer/cmd/coffer@v0.3.0
 ```
 
 Or build from source:
@@ -64,10 +64,10 @@ SDKs are released independently. Each has its own tag and GitHub Release. Instal
 
 | Language | Install from GitHub |
 |---|---|
-| Go | `go get github.com/ProjAnvil/coffer/sdks/go@v0.1.0` |
-| TypeScript | `npm install https://github.com/ProjAnvil/Coffer/releases/download/typescript-sdk-v0.1.0/projanvil-coffer-0.1.0.tgz` |
-| Python | `pip install "coffer-sdk @ git+https://github.com/ProjAnvil/Coffer.git@sdks/python/v0.1.0#subdirectory=sdks/python"` |
-| Rust | `cargo add coffer-sdk --git https://github.com/ProjAnvil/Coffer.git --tag sdks/rust/v0.1.0` |
+| Go | `go get github.com/ProjAnvil/coffer/sdks/go@v0.3.0` |
+| TypeScript | `npm install https://github.com/ProjAnvil/Coffer/releases/download/typescript-sdk-v0.3.0/projanvil-coffer-0.3.0.tgz` |
+| Python | `pip install "coffer-sdk @ git+https://github.com/ProjAnvil/Coffer.git@sdks/python/v0.3.0#subdirectory=sdks/python"` |
+| Rust | `cargo add coffer-sdk --git https://github.com/ProjAnvil/Coffer.git --tag sdks/rust/v0.3.0` |
 
 Go requires the `sdks/go/vX.Y.Z` tag prefix for subdirectory modules. pip uses `#subdirectory=`. Cargo scans the repository tree for the crate. npm has no subdirectory syntax, so the TypeScript SDK ships as a `.tgz` release asset. The root `vX.Y.Z` tag releases the CLI.
 
@@ -94,13 +94,21 @@ api-key: ********
 model: deepseek-v4
 ```
 
-Write `coffer.yaml` in the project, with the vault commit SHA:
+Write `coffer.yaml` in the project. Use `commit` for a pinned snapshot or `branch` to follow a branch head:
 
 ```yaml
 profile: deepseek-v4
 repo: owner/coffer-vault
 commit: 9f2c1ab0e5d3c8f7a6b4c2d1e0f9a8b7c6d5e4f3a
 ```
+
+```yaml
+profile: deepseek-v4
+repo: owner/coffer-vault
+branch: main
+```
+
+`commit` wins when both are present. Without either, `main` is used.
 
 Verify without printing any value:
 
@@ -163,7 +171,29 @@ Rotate one field:
 coffer set --profile deepseek-v4 --field api-key
 ```
 
-`version` increments by 1. Projects pinned to the old commit SHA must update `commit` in `coffer.yaml` to see the new value.
+`version` increments by 1. Projects pinned to the old commit SHA must update `commit` in `coffer.yaml` to see the new value. Projects using `branch` read the new value on the next start. `MinVersions` / `min_versions` rejects rollback to an older version in both modes.
+
+## Shared vaults and per-user keys
+
+An org can share one vault in two ways. Both keep personal keys out of a shared profile namespace.
+
+**Personal branch.** Opt in at `init`:
+
+```bash
+coffer init --repo owner/coffer-vault --personal-branch --user alice
+```
+
+This creates `users/alice` from the repository default branch, writes `branch: users/alice` and `user: alice` into `~/.config/coffer/config.yaml`, and prints the `coffer.yaml` branch line to add to each project. Existing identities are kept; only the local config changes. GitHub branch protection on `users/*` controls who can push.
+
+**Shared branch with `@USER`.** In a `.env` file resolved by an SDK `EnvExpander`:
+
+```dotenv
+OPENAI_API_KEY=${coffer:@USER.api-key}
+```
+
+`@USER` resolves from `COFFER_USER`, then `user` in `~/.config/coffer/config.yaml`, then the OS user name. The value is lowercased and normalized to `[a-z0-9-]`, so `Alice_Smith` becomes `alice-smith`. Undefined variables fail loud. `@USER` is flat, so dotenv tools expand no `${USER}` inside it. Foreign `${...}` forms pass through untouched.
+
+Branches and `@USER` separate namespaces and write permissions. They do not encrypt one user's keys away from another. For cryptographic isolation, each profile is encrypted to a recipient keypair held by its owner.
 
 ## CLI
 
@@ -187,6 +217,8 @@ coffer list --page-size 10
 coffer search '^deepseek-v4\.'
 ```
 
+`coffer init` accepts `--repo`, `--branch`, `--user`, and `--personal-branch`. `$COFFER_USER` supplies the user name when `--user` is absent.
+
 `--no-tui` or `COFFER_NO_TUI=1` forces line mode. Non-TTY stdin/stdout degrades to line mode automatically. `--repo owner/repo` or `$COFFER_REPO` supplies the vault address. In CI, `COFFER_API_KEY` supplies secret fields without a TTY.
 
 ## SDK matrix
@@ -200,7 +232,7 @@ coffer search '^deepseek-v4\.'
 
 Coffer writes `mlkem768x25519` stanzas. The Rust `age` crate 0.13.0 and `pyrage` 1.4.0 do not implement that stanza, so those two SDKs exec the reference CLI. The helper is a decryption dependency, not a security boundary. No secret is passed in argv.
 
-All four SDKs validate the same invariants: 40-hex commit SHA, `llm` v1 template, exact field list `mode`, `baseUrl`, `api-key`, `model`, matching envelope `profile` and `field`, and `version` >= 1 and >= the optional per-field floor. Any error fails loud.
+All four SDKs validate the same invariants: a 40-hex commit SHA or a valid branch name, profile and repo fields, matching envelope `profile` and `field`, a field list from the pinned `.meta`, and `version` >= 1 and >= the optional per-field floor. `EnvExpander` supports `${coffer:<field>}`, `${coffer:<profile>.<field>}`, and `@USER` in the key. Any error fails loud.
 
 ## Security model
 
@@ -208,7 +240,7 @@ Coffer blocks source code, `.env`, git history, shell history, command-line argu
 
 Coffer does not block another process of the same OS user on the same machine. Attaching can read process memory. Run AI coding agents under a separate OS user or container, do not share the PID namespace, env, or volumes, and make the private key directory readable only by the coffer user. The private key can decrypt every profile, so treat it as the single point of compromise.
 
-age authenticates ciphertext but does not authenticate the uploader. Anyone who can push can replace ciphertext or roll back to a valid older commit. Pin the commit SHA, enforce the monotonic `version` check, and add Sigstore or minisign signatures if needed. A public repo also leaks profile and field names and archives ciphertext permanently, so rotate every key value after a master key change.
+age authenticates ciphertext but does not authenticate the uploader. Anyone who can push can replace ciphertext or roll back to a valid older commit. Pin the commit SHA, enforce the monotonic `version` check, and add Sigstore or minisign signatures if needed. Branch mode follows a mutable ref; it gives up the immutable pin and relies on branch protection plus version floors. A public repo also leaks profile and field names and archives ciphertext permanently, so rotate every key value after a master key change.
 
 Full analysis: [SPEC.md](SPEC.md), section 10.
 

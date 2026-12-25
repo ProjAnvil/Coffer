@@ -52,6 +52,21 @@ class EnvExpanderTests(unittest.TestCase):
         self.assertEqual(kv["MIX"], "app-SECRET-value-shared-SUFFIX-value")
         self.assertEqual(kv["CROSS"], "shared-SECRET-value")
 
+    def test_expand_user_variable(self):
+        prev = os.environ.get("COFFER_USER")
+        os.environ["COFFER_USER"] = "App"
+        try:
+            self.assertEqual(self.expander().expand("${coffer:@USER.SECRET}"), "app-SECRET-value")
+            with self.assertRaisesRegex(CofferError, "unknown variable"):
+                self.expander().expand("${coffer:@FOO.SECRET}")
+            with self.assertRaisesRegex(CofferError, "has no field"):
+                self.expander().expand("${coffer:app.@USER}")
+        finally:
+            if prev is None:
+                os.environ.pop("COFFER_USER", None)
+            else:
+                os.environ["COFFER_USER"] = prev
+
     def test_missing_field_is_loud(self):
         env = os.path.join(self.dir, "bad.env")
         with open(env, "w", encoding="utf-8") as f:

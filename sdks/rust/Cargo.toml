@@ -1,6 +1,6 @@
 [package]
 name = "coffer-sdk"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "Coffer SDK: fetch encrypted secrets and decrypt them in memory"
 license = "MIT"

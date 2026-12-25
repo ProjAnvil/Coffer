@@ -4,13 +4,14 @@ package coffer
 import (
 	"bytes"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -34,7 +35,8 @@ type Options struct {
 	ConfigPath  string
 	Profile     string
 	Repo        string
-	Commit      string
+	Commit      string // optional 40-hex pin; wins over Branch
+	Branch      string // optional branch when Commit is empty; default main
 	Identity    string // identity content or path; empty resolves automatically
 	Token       string
 	APIBase     string // optional API base override
@@ -68,7 +70,37 @@ func (r *Result) ApplyEnv(mapping map[string]string) {
 type projectConfig struct {
 	Profile string `yaml:"profile"`
 	Repo    string `yaml:"repo"`
-	Commit  string `yaml:"commit"`
+	Commit  string `yaml:"commit,omitempty"`
+	Branch  string `yaml:"branch,omitempty"`
+}
+
+var (
+	branchRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$`)
+	commitRe = regexp.MustCompile(`^[0-9a-f]{40}$`)
+)
+
+func validateBranch(branch string) error {
+	if !branchRe.MatchString(branch) ||
+		strings.Contains(branch, "..") ||
+		strings.Contains(branch, "//") ||
+		strings.Contains(branch, "@{") ||
+		strings.HasSuffix(branch, "/") ||
+		strings.HasSuffix(branch, ".lock") ||
+		strings.HasSuffix(branch, ".") {
+		return fmt.Errorf("invalid branch %q", branch)
+	}
+	return nil
+}
+
+// ref returns the Git ref to read: commit pin wins over branch.
+func (c *projectConfig) ref() string {
+	if c.Commit != "" {
+		return c.Commit
+	}
+	if c.Branch != "" {
+		return c.Branch
+	}
+	return "main"
 }
 
 // DecryptFunc decrypts one ciphertext with the supplied identities.
@@ -86,7 +118,7 @@ func Load(opts Options) (*Result, error) {
 	}
 	f := opts.Fetcher
 	if f == nil {
-		f = NewGitHubFetcher(cfg.Repo, cfg.Commit, opts.Token, opts.APIBase)
+		f = NewGitHubFetcher(cfg.Repo, cfg.ref(), opts.Token, opts.APIBase)
 	}
 	res, err := loadWith(f, ids, decryptAge, cfg, opts.MinVersions)
 	if err != nil {
@@ -97,7 +129,7 @@ func Load(opts Options) (*Result, error) {
 
 func resolveConfig(opts Options) (*projectConfig, error) {
 	var c projectConfig
-	if opts.ConfigPath != "" || (opts.Profile == "" && opts.Repo == "" && opts.Commit == "") {
+	if opts.ConfigPath != "" || (opts.Profile == "" && opts.Repo == "" && opts.Commit == "" && opts.Branch == "") {
 		p := opts.ConfigPath
 		if p == "" {
 			p = "coffer.yaml"
@@ -110,24 +142,29 @@ func resolveConfig(opts Options) (*projectConfig, error) {
 			return nil, fmt.Errorf("parse project config: %w", err)
 		}
 	} else {
-		c = projectConfig{Profile: opts.Profile, Repo: opts.Repo, Commit: opts.Commit}
+		c = projectConfig{Profile: opts.Profile, Repo: opts.Repo, Commit: opts.Commit, Branch: opts.Branch}
 	}
 	return validateConfig(&c)
 }
 
 func validateConfig(c *projectConfig) (*projectConfig, error) {
-	if c.Profile == "" || c.Commit == "" {
-		return nil, fmt.Errorf("profile and commit are required")
+	if c.Profile == "" {
+		return nil, fmt.Errorf("profile is required")
 	}
 	parts := strings.Split(c.Repo, "/")
 	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
 		return nil, fmt.Errorf("invalid repo %q: want owner/repo", c.Repo)
 	}
-	if len(c.Commit) != 40 {
-		return nil, fmt.Errorf("invalid commit %q: want 40 hex chars", c.Commit)
+	if c.Commit != "" {
+		if !commitRe.MatchString(c.Commit) {
+			return nil, fmt.Errorf("invalid commit %q: want 40 lowercase hex chars", c.Commit)
+		}
+		return c, nil
 	}
-	if _, err := hex.DecodeString(c.Commit); err != nil {
-		return nil, fmt.Errorf("invalid commit %q: %w", c.Commit, err)
+	if c.Branch != "" {
+		if err := validateBranch(c.Branch); err != nil {
+			return nil, err
+		}
 	}
 	return c, nil
 }
@@ -200,7 +237,7 @@ func loadWith(f Fetcher, ids []age.Identity, decrypt DecryptFunc, cfg *projectCo
 		Values:   make(map[string]string, len(m.Template.Fields)),
 		Versions: make(map[string]int, len(m.Template.Fields)),
 	}
-	// The field list is pinned by the .meta at the pinned commit — repo
+	// The field list is pinned by the .meta at the pinned commit - repo
 	// content under the pin defines the fields, rotation stays explicit.
 	for _, field := range m.Template.Fields {
 		cipher, err := f.Fetch(cfg.Profile + "." + field + ".coffer")
@@ -282,14 +319,14 @@ func parseEnvelope(b []byte, profile, field string) (*envelope, error) {
 	return &e, nil
 }
 
-// GitHubFetcher reads pinned files through the binary-safe Git Blobs API.
+// GitHubFetcher reads files at a ref through the binary-safe Git Blobs API.
 type GitHubFetcher struct {
-	Owner, Repo, Commit, Token, APIBase string
-	HTTP                                *http.Client
+	Owner, Repo, Ref, Token, APIBase string
+	HTTP                             *http.Client
 }
 
 // NewGitHubFetcher builds the default fetcher.
-func NewGitHubFetcher(repo, commit, token, apiBase string) *GitHubFetcher {
+func NewGitHubFetcher(repo, ref, token, apiBase string) *GitHubFetcher {
 	parts := strings.SplitN(repo, "/", 2)
 	if token == "" {
 		token = os.Getenv("COFFER_TOKEN")
@@ -301,14 +338,14 @@ func NewGitHubFetcher(repo, commit, token, apiBase string) *GitHubFetcher {
 		apiBase = "https://api.github.com"
 	}
 	return &GitHubFetcher{
-		Owner: parts[0], Repo: parts[1], Commit: commit, Token: token,
+		Owner: parts[0], Repo: parts[1], Ref: ref, Token: token,
 		APIBase: apiBase, HTTP: &http.Client{Timeout: 30 * time.Second},
 	}
 }
 
-// Fetch returns raw bytes of one file at the pinned commit.
+// Fetch returns raw bytes of one file at the configured ref.
 func (f *GitHubFetcher) Fetch(path string) ([]byte, error) {
-	contentsURL := f.APIBase + "/repos/" + f.Owner + "/" + f.Repo + "/contents/" + path + "?ref=" + f.Commit
+	contentsURL := f.APIBase + "/repos/" + f.Owner + "/" + f.Repo + "/contents/" + path + "?ref=" + url.QueryEscape(f.Ref)
 	var file struct {
 		SHA string `json:"sha"`
 	}

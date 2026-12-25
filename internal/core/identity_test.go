@@ -12,7 +12,7 @@ import (
 func TestInitCreatesHybridKeypair(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	recipient, err := Init("ProjAnvil/coffer-vault", "dev")
+	recipient, err := Init("ProjAnvil/coffer-vault", "dev", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,13 +53,13 @@ func TestInitCreatesHybridKeypair(t *testing.T) {
 
 func TestInitIsIdempotent(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	_, err := Init("o/r", "main")
+	_, err := Init("o/r", "main", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	p, _ := IdentityPath()
 	before, _ := os.ReadFile(p)
-	second, err := Init("other/repo", "other")
+	second, err := Init("other/repo", "other", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestLoadIdentitiesAndRecipients(t *testing.T) {
 func TestLoadIdentitiesSupportsMultipleLines(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	if _, err := Init("o/r", "main"); err != nil {
+	if _, err := Init("o/r", "main", ""); err != nil {
 		t.Fatal(err)
 	}
 	p, _ := IdentityPath()

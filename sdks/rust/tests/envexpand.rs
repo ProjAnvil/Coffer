@@ -58,7 +58,7 @@ fn env_fixture() -> EnvFixture {
     .to_string();
 
     let mut files = HashMap::new();
-    for profile in ["app", "shared"] {
+    for profile in ["app", "shared", "alice-smith"] {
         let meta = serde_json::json!({
             "schema_version": 1,
             "profile": profile,
@@ -156,6 +156,23 @@ fn resolve_env_file_mixed() {
     assert_eq!(kv["PLAIN"], "as-is");
     assert_eq!(kv["MIX"], "app-SECRET-value-shared-SUFFIX-value");
     assert_eq!(kv["CROSS"], "shared-SECRET-value");
+}
+
+#[test]
+fn expand_user_variable() {
+    let fx = env_fixture();
+    write_config(&fx);
+    let prev = std::env::var("COFFER_USER").ok();
+    std::env::set_var("COFFER_USER", "Alice_Smith");
+    let mut e = expander(&fx);
+    let out = e.expand("${coffer:@USER.SECRET}").unwrap();
+    assert_eq!(out, "alice-smith-SECRET-value");
+    assert!(e.expand("${coffer:@FOO.SECRET}").is_err());
+    assert!(e.expand("${coffer:app.@USER}").is_err());
+    match prev {
+        Some(v) => std::env::set_var("COFFER_USER", v),
+        None => std::env::remove_var("COFFER_USER"),
+    }
 }
 
 #[test]
